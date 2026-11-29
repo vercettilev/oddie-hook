@@ -307,7 +307,7 @@ const handed = looks;
 const lines = said.length;
 await tick(STREAM_POLL_MS); await tick(STREAM_POLL_MS);
 check("...said once, and the stream is not asked again", looks === handed && said.length === lines, `${looks - handed} looks, ${said.length - lines} lines`);
-check("...and a mod settles it", (await handleChat(msg("!call no", "bee", true), deps)) === "settled" && N(last()) === `Result: NO on "${Q}" Nobody called it. Card: ${PAGE}/call/N`, last());
+check("...and a mod settles it", (await handleChat(msg("!call no", "bee", true), deps)) === "settled" && N(last()) === `Result: NO on "${Q}" Card: ${PAGE}/call/N`, last());
 
 console.log("\na restart in the middle\n");
 reset();
@@ -357,7 +357,7 @@ await tick(VIEWER_POLL_MS);
 stream = DARK;
 await tick(VIEWER_POLL_MS);
 await tick(VIEWER_DARK_MS);
-check("once it was on air, going dark ends it", N(last()) === `The stream ended. Highest count read: 120. Result: NO on "${Q}" Nobody called it. Card: ${PAGE}/call/N`, last());
+check("once it was on air, going dark ends it", N(last()) === `The stream ended. Highest count read: 120. Result: NO on "${Q}" Card: ${PAGE}/call/N`, last());
 
 console.log("\na mod gets there first\n");
 reset();

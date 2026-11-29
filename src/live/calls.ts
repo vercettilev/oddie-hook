@@ -390,7 +390,10 @@ export const LIVE_COPY = {
     if (!total) return repeats ? `${it}${where}` : `${it} The next one opens with !call.${where}`;
     const voted = chatVotedOf(outcome, right, total);
     const wrong = voted && voted !== outcome ? ` Chat voted ${voted}.${star && outcome === "yes" ? ` ${star} didn't check the chat.` : ""}` : "";
-    if (!right) return `${it}${wrong} Nobody called it.${where}`;
+    // NOBODY RIGHT IS LEFT UNSAID (Lev, 29 Nov): "Nobody called it." after a
+    // streamer's own wrong call made a working call read as an empty room.
+    // The result, and how a price or a count was read in front of it, is enough.
+    if (!right) return `${it}${wrong}${where}`;
     const shown = [...winners].sort((a, b) => runOf(b) - runOf(a));
     return `${it}${wrong} Called it: ${shown.length ? who(shown, right) : `${right} of ${total}`}.${where}`;
   },
@@ -502,6 +505,9 @@ export interface LiveStore {
   topCaller?(platform: Platform, channelId: string, since: number, until: number): Promise<{ username: string; right: number; calls: number } | null>;
   /** Keeps the picture a call was settled on, for its channel page. Absent: nothing kept. */
   saveFrame?(callId: string, jpeg: Buffer, seen: string): Promise<void>;
+  /** Keeps how a price or viewer-count call was read, as said in chat, for its
+   *  card (CalledItCard.how). Absent: nothing kept. */
+  keepSaid?(callId: string, said: string): Promise<void>;
   /** The channel as its streamer is called, for a result about them (LIVE_COPY.settled). Absent: never named. */
   channelName?(platform: Platform, channelId: string): Promise<string | null>;
   /** When the channel's latest results came in, newest first: where this stream's run of them starts. */
@@ -871,6 +877,7 @@ async function settlePrice(w: PriceWait, deps: LiveDeps): Promise<boolean> {
   const done = await deps.store.settle(w.call.id, read.outcome, points, now);
   priceWaits.delete(w.call.id);
   if (!done) return false;
+  await deps.store.keepSaid?.(w.call.id, read.said).catch(() => {});
   await deps.predictionEnd?.(w.call, read.outcome).catch(() => {});
   const { url, star } = await resultExtras(deps, w.call);
   await sayQuiet(deps, w.call, `${read.said} ${LIVE_COPY.settled(w.call.question, read.outcome, done.right, done.total, done.top, url, done.winners, star, await repeatsAfter(w.call, deps))}`);
@@ -914,6 +921,7 @@ async function finishViewer(w: ViewerWait, outcome: Side, said: string, deps: Li
   const tally = await deps.store.tally(call.id);
   const done = await deps.store.settle(call.id, outcome, pointsFor(tally, outcome), now);
   if (!done) return false;
+  await deps.store.keepSaid?.(call.id, said).catch(() => {});
   await deps.predictionEnd?.(call, outcome).catch(() => {});
   await unpinIfIdle(deps, call);
   const { url, star } = await resultExtras(deps, call);

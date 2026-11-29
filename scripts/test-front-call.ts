@@ -10,7 +10,7 @@
  */
 import { seasonEnd, seasonStart } from "../src/live/calls.js";
 import { calledItLine, renderCalledItCard, wrapLines } from "../src/card/renderCalledItCard.js";
-import { _resetLiveStore, liveStore, saveCallFrame, saveChannel, showcaseCalls } from "../src/store/live.js";
+import { _resetLiveStore, liveStore, saveCallFrame, saveChannel, settledCall, showcaseCalls } from "../src/store/live.js";
 
 let failures = 0;
 const check = (name: string, ok: boolean, extra?: string) => {
@@ -84,7 +84,7 @@ check("...and the settled one is still there for when it closes", shown.settled?
 console.log("\nthe called-it card\n");
 check("names who called it, three at most", calledItLine(["a", "b"]) === "@a and @b called it."
   && calledItLine(["a", "b", "c"]) === "@a, @b and @c called it.");
-check("nobody right says so", calledItLine([]) === "Nobody called it.");
+check("nobody right is left unsaid", calledItLine([]) === "");
 check("long names make room with 'and N more'",
   calledItLine(["averyveryverylongname1", "averyveryverylongname2", "x"]) === "@averyveryverylongname1 and 2 more called it.",
   calledItLine(["averyveryverylongname1", "averyveryverylongname2", "x"]));
@@ -96,6 +96,35 @@ const svg = renderCalledItCard({ question: "Can Roothlus beat StanCifka?", outco
 check("the card draws the frame, the result and who called it", svg.includes("data:image/jpeg;base64,")
   && svg.includes(">NO</text>") && svg.includes("@uncleogac called it."));
 check("an emoji in a channel's name is left out (the card's fonts draw none)", svg.includes(">ALEKSA FLAMINGO · X LIVE</text>"));
+const HOW = "BTC 1h candle opened 58,728.63, closed 58,644.56 on Binance.";
+const unsaid = renderCalledItCard({ question: "will BTC close the next hour green?", outcome: "no", channel: "Bee_Empire", where: "Twitch", calledIt: [], frameJpeg: null, how: HOW });
+check("nobody right: the card says how the result was read, never \"nobody\"", unsaid.includes(">NO</text>") && !/nobody/i.test(unsaid)
+  && unsaid.includes(`y="580" font-family="Nunito" font-weight="700" font-size="28" fill="#fff">${HOW}</text>`), unsaid.match(/<text x="1\d\d"[^>]*>[^<]*<\/text>/g)?.join(" | "));
+check("...a reading too long for one line takes two", (() => {
+  const s = renderCalledItCard({ question: "q?", outcome: "no", channel: "c", where: "Twitch", calledIt: [], frameJpeg: null,
+    how: "The stream ended before the count was read a second time. Highest count read: 120." });
+  return s.includes('y="556"') && s.includes('y="592"') && s.includes("Highest count read: 120.");
+})());
+check("...a short reading takes one line", renderCalledItCard({ question: "q?", outcome: "no", channel: "c", where: "Twitch", calledIt: [], frameJpeg: null,
+  how: "BTC was 81,900 at 14:00 UTC on Binance." }).includes('font-size="30" fill="#fff">BTC was 81,900 at 14:00 UTC on Binance.</text>'));
+check("...under \"Chat voted\" it takes the one line there is", (() => {
+  const s = renderCalledItCard({ question: "q?", outcome: "no", channel: "c", where: "Twitch", calledIt: [], frameJpeg: null, chatVoted: "yes", how: HOW });
+  return s.includes(">Chat voted yes.</text>") && s.includes(`y="592" font-family="Nunito" font-weight="700" font-size="28" fill="#fff">${HOW}</text>`);
+})());
+check("...names win over the reading when somebody called it", (() => {
+  const s = renderCalledItCard({ question: "q?", outcome: "no", channel: "c", where: "Twitch", calledIt: ["a"], frameJpeg: null, how: HOW });
+  return s.includes("@a called it.") && !s.includes("candle opened");
+})());
+check("...and with neither, the result stands alone", (() => {
+  const s = renderCalledItCard({ question: "q?", outcome: "no", channel: "c", where: "Kick", calledIt: [], frameJpeg: null });
+  return s.includes(">NO</text>") && !/called it|nobody/i.test(s);
+})());
+// The store keeps the reading with the call, the first one said.
+await liveStore.keepSaid!(byHand.id, "  BTC 1h candle opened 1,\n closed 2 on Binance. ");
+await liveStore.keepSaid!(byHand.id, "a later reading");
+check("the store keeps how a call was read, tidied, and the first reading stays",
+  (await settledCall("twitch", "300", byHand.id))?.said === "BTC 1h candle opened 1, closed 2 on Binance.", JSON.stringify(await settledCall("twitch", "300", byHand.id)));
+check("...and a call with none says null", (await settledCall("x", "100", read.id))?.said === null);
 check("a call settled by hand makes no claim about the screen",
   !renderCalledItCard({ question: "q?", outcome: "yes", channel: "c", where: "Kick", calledIt: [], frameJpeg: null }).includes("off the stream"));
 

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { nextClock, outcomeFor, parsePriceCall, planFor, readPriceCall, settlesText, timeLabel, whenText, type PriceCall, type PriceSource } from "../src/live/priceCall.js";
 import { PRICE_GIVE_UP_MS, STREAM_POLL_MS, handleChat, lockDue, _resetLive, type ChatMessage, type LiveDeps } from "../src/live/calls.js";
-import { liveStore, _resetLiveStore } from "../src/store/live.js";
+import { liveStore, recentCalls, settledCall, _resetLiveStore } from "../src/store/live.js";
 
 let checks = 0;
 const ok = (cond: unknown, what: string) => { assert.ok(cond, what); checks++; };
@@ -411,7 +411,10 @@ eq(reads, readsBeforeEnd, "not read again before the window ends");
 prices = { [opened]: 82500, [Date.parse("2026-10-08T14:00:00Z")]: 81900 };
 now = Date.parse("2026-10-08T14:00:04Z");
 await lockDue(deps);
-eq(lastResult(), `BTC was 81,900 at 14:00 UTC on Binance. Result: NO on "will BTC go above 82k this 30m candle" Nobody called it. Card: https://app.oddie.fun/live/twitch/bee_empire/call/N`, "settled on where it ended");
+eq(lastResult(), `BTC was 81,900 at 14:00 UTC on Binance. Result: NO on "will BTC go above 82k this 30m candle" Card: https://app.oddie.fun/live/twitch/bee_empire/call/N`, "settled on where it ended");
+// The reading is kept with the call: its card says it when nobody called it right.
+const kept = (await recentCalls("twitch", "1372956063", 1))[0];
+eq((await settledCall("twitch", "1372956063", kept.id))?.said, "BTC was 81,900 at 14:00 UTC on Binance.", "...and the reading is kept for the card");
 
 console.log(`test-price-call: ${checks} checks passed`);
 

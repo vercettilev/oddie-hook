@@ -98,6 +98,9 @@ ALTER TABLE live_channel ADD COLUMN IF NOT EXISTS match_calls boolean NOT NULL D
 ALTER TABLE live_channel ADD COLUMN IF NOT EXISTS markets boolean NOT NULL DEFAULT true;
 -- A call about a FACEIT match carries the match id: one match, one call, ever.
 ALTER TABLE live_call ADD COLUMN IF NOT EXISTS match_id text;
+-- How a price or viewer-count call was read, as said in chat ("BTC 1h candle
+-- opened ..., closed ... on Binance."): its card says it when nobody called it right.
+ALTER TABLE live_call ADD COLUMN IF NOT EXISTS said text;
 CREATE UNIQUE INDEX IF NOT EXISTS live_call_match_idx ON live_call (platform, channel_id, match_id) WHERE match_id IS NOT NULL;
 -- The picture a call was settled on, kept so anybody can see what oddie saw
 -- (Lev, 27 Oct, after Dibs asked how a settle can be checked): one per call.
@@ -227,6 +230,8 @@ const memPicks: MemPick[] = [];
 let memSeq = 0;
 /** The picture each call was settled on, by call id. */
 const memFrames = new Map<string, { jpeg: Buffer; seen: string }>();
+/** How a call was read, by call id: the memory store's `said` column. */
+const memSaid = new Map<string, string>();
 const memRepeats = new Map<string, Repeat>();
 const repeatKey = (p: Platform, id: string) => `live_repeat:${ck(p, id)}`;
 /** A kept repeat, or null for anything that is not one. */
@@ -408,6 +413,7 @@ export const liveStore: LiveStore = {
   openedSince: (platform, channelId, since) => openedSince(platform, channelId, since),
   topCaller: (platform, channelId, since, until) => topCaller(platform, channelId, { since, until }),
   saveFrame: (callId, jpeg, seen) => saveCallFrame(callId, jpeg, seen),
+  keepSaid: (callId, said) => keepCallSaid(callId, said),
   channelName: async (platform, channelId) => { const ch = await channelById(platform, channelId); return ch ? ch.name || ch.slug : null; },
   settledTimes: (platform, channelId, limit) => settledTimes(platform, channelId, limit),
   topCallers: async (platform, channelId, since, limit) =>
@@ -919,18 +925,18 @@ export async function callsBetween(since: number, until: number): Promise<Digest
 /** One settled call of this channel for its "called it" card: the question,
  *  the result, who called it right and the picture, when the screen settled it. */
 export async function settledCall(platform: Platform, channelId: string, callId: string):
-  Promise<{ question: string; outcome: Side; calledIt: string[]; frame: Buffer | null; yes: number; no: number } | null> {
+  Promise<{ question: string; outcome: Side; calledIt: string[]; frame: Buffer | null; yes: number; no: number; said: string | null } | null> {
   if (!/^\d{1,18}$/.test(callId)) return null;
-  let found: { question: string; outcome: Side } | null = null;
+  let found: { question: string; outcome: Side; said: string | null } | null = null;
   if (!STORE_PERSISTENT) {
     const c = memCalls.get(callId);
     if (c && c.platform === platform && c.channelId === channelId && c.outcome && c.settledAt !== null && c.canceledAt === null) {
-      found = { question: c.question, outcome: c.outcome };
+      found = { question: c.question, outcome: c.outcome, said: memSaid.get(callId) ?? null };
     }
   } else {
     await schema();
-    const { rows } = await storeDb().query<{ question: string; outcome: Side }>(
-      `SELECT question, outcome FROM live_call WHERE id = $1 AND platform = $2 AND channel_id = $3
+    const { rows } = await storeDb().query<{ question: string; outcome: Side; said: string | null }>(
+      `SELECT question, outcome, said FROM live_call WHERE id = $1 AND platform = $2 AND channel_id = $3
           AND outcome IS NOT NULL AND settled_at IS NOT NULL AND canceled_at IS NULL`, [callId, platform, channelId]);
     found = rows[0] ?? null;
   }
@@ -938,6 +944,15 @@ export async function settledCall(platform: Platform, channelId: string, callId:
   // How the room answered, as the page counts it (liveStore.tally): what "chat voted" is said from.
   const [calledIt, pic, t] = await Promise.all([rightCallers(callId, found.outcome), callFrame(platform, channelId, callId), liveStore.tally(callId)]);
   return { ...found, calledIt, frame: pic?.jpeg ?? null, yes: t.yes, no: t.no };
+}
+
+/** Keeps how a call was read, as said in chat; the first reading kept stays. */
+export async function keepCallSaid(callId: string, said: string): Promise<void> {
+  const text = said.replace(/\s+/g, " ").trim().slice(0, 300);
+  if (!text || !/^\d{1,18}$/.test(callId)) return;
+  if (!STORE_PERSISTENT) { if (!memSaid.has(callId)) memSaid.set(callId, text); return; }
+  await schema();
+  await storeDb().query(`UPDATE live_call SET said = $2 WHERE id = $1 AND said IS NULL`, [callId, text]);
 }
 
 /** The largest picture kept: a full-size stream frame is a few hundred KB. */
@@ -967,4 +982,4 @@ export async function callFrame(platform: Platform, channelId: string, callId: s
 }
 
 /** Test seam. */
-export function _resetLiveStore(): void { memChannels.clear(); memCalls.clear(); memPicks.length = 0; memSeq = 0; memFrames.clear(); memRepeats.clear(); }
+export function _resetLiveStore(): void { memChannels.clear(); memCalls.clear(); memPicks.length = 0; memSeq = 0; memFrames.clear(); memSaid.clear(); memRepeats.clear(); }

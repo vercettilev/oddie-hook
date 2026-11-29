@@ -24,6 +24,11 @@ export interface CalledItCard {
   /** The side most of the room took, when enough answered (chatVoted in
    *  src/live/calls.ts). Drawn only when it is not the result. */
   chatVoted?: "yes" | "no" | null;
+  /** How the result was read, in the words said in chat ("BTC 1h candle
+   *  opened 58,728.63, closed 58,644.56 on Binance."): drawn where the names
+   *  go when nobody called it right. A call the screen or a mod settled has
+   *  none, and then the result stands alone. */
+  how?: string | null;
 }
 
 const W = 1200;
@@ -52,10 +57,14 @@ export function wrapLines(text: string, maxChars: number, maxLines: number): str
   return kept;
 }
 
-/** "@a, @b and @c called it." or "Nobody called it.", short enough for one line. */
+/** "@a, @b and @c called it.", short enough for one line; nothing when nobody
+ *  did. NOBODY RIGHT IS LEFT UNSAID (Lev, 29 Nov, a card off Bee's stream that
+ *  said "Nobody called it." under its result): the sentence made a working
+ *  call read as an empty room. The card says how the result was read instead
+ *  (CalledItCard.how), or lets the result stand alone. */
 export function calledItLine(names: string[]): string {
   const at = names.slice(0, 3).map((n) => "@" + n.replace(/^@+/, ""));
-  if (!at.length) return "Nobody called it.";
+  if (!at.length) return "";
   let shown = at;
   while (shown.length > 1 && shown.join(", ").length > 38) shown = shown.slice(0, -1);
   const rest = names.length - shown.length;
@@ -83,11 +92,18 @@ export function renderCalledItCard(c: CalledItCard): string {
   const where = plain(`${c.channel} · ${c.where}`).toUpperCase();
   const sayX = 40 + wordW + 22;
   const wrong = c.chatVoted && c.chatVoted !== c.outcome ? c.chatVoted : null;
-  // Two lines beside the result when the room was wrong, one when it was not.
+  // Beside the result: who called it right, or, when nobody did, how the
+  // result was read. Under "Chat voted ..." there is room for one line; alone,
+  // a reading past 62 characters takes two, and one past 54 is set a size down
+  // so "... on Binance." never drops to a line of its own.
+  const names = calledItLine(c.calledIt);
+  const under = names ? [names] : c.how ? wrapLines(plain(c.how), 62, wrong ? 1 : 2) : [];
+  const say = (y: number, size: number, fill: string, text: string): string =>
+    `<text x="${sayX}" y="${y}" font-family="Nunito" font-weight="700" font-size="${size}" fill="${fill}">${esc(text)}</text>`;
   const said = wrong
-    ? `<text x="${sayX}" y="556" font-family="Nunito" font-weight="700" font-size="28" fill="${wrong === "yes" ? YELLOW : PINK}">Chat voted ${wrong}.</text>
-  <text x="${sayX}" y="592" font-family="Nunito" font-weight="700" font-size="28" fill="#fff">${esc(calledItLine(c.calledIt))}</text>`
-    : `<text x="${sayX}" y="580" font-family="Nunito" font-weight="700" font-size="30" fill="#fff">${esc(calledItLine(c.calledIt))}</text>`;
+    ? [say(556, 28, wrong === "yes" ? YELLOW : PINK, `Chat voted ${wrong}.`), ...(under[0] ? [say(592, 28, "#fff", under[0])] : [])].join("\n  ")
+    : under.length === 2 ? `${say(556, 28, "#fff", under[0])}\n  ${say(592, 28, "#fff", under[1])}`
+    : under.length === 1 ? say(580, under[0].length > 54 ? 28 : 30, "#fff", under[0]) : "";
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <defs>
     <linearGradient id="top" x1="0" y1="0" x2="0" y2="1">

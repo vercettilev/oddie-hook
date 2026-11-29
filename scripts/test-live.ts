@@ -117,8 +117,9 @@ console.log("\nthe room was wrong: the result line says how chat voted (24 Nov)"
   check("a room that voted the other way hears it before who called it",
     LIVE_COPY.settled("q?", "yes", 1, 4, 0, "", ["a"]) === 'Result: YES on "q?" Chat voted no. Called it: @a.',
     LIVE_COPY.settled("q?", "yes", 1, 4, 0, "", ["a"]));
-  check("...also when nobody called it", LIVE_COPY.settled("q?", "no", 0, 3, 0, "") === 'Result: NO on "q?" Chat voted yes. Nobody called it.');
-  check("...two wrong answers are still only \"Nobody called it\"", LIVE_COPY.settled("q?", "no", 0, 2, 0, "") === 'Result: NO on "q?" Nobody called it.');
+  check("...also when nobody called it, which is left unsaid", LIVE_COPY.settled("q?", "no", 0, 3, 0, "") === 'Result: NO on "q?" Chat voted yes.');
+  check("...two wrong answers hear only the result", LIVE_COPY.settled("q?", "no", 0, 2, 0, "") === 'Result: NO on "q?"');
+  check("...and its card link still follows", LIVE_COPY.settled("q?", "no", 0, 2, 0, "https://x/call/1") === 'Result: NO on "q?" Card: https://x/call/1');
   check("...and a tie says nothing about the vote", LIVE_COPY.settled("q?", "yes", 2, 4, 0, "") === 'Result: YES on "q?" Called it: 2 of 4.');
 
   const mine = LIVE_COPY.settled("will I win this game?", "yes", 1, 4, 0, "", ["a"], "Bee");
@@ -252,7 +253,8 @@ console.log("\na timed call, start to finish");
   await handleChat(r.line("mod", "!call will he win?", true), r.deps);
   await handleChat(r.line("a", "!yes"), r.deps);
   const out = await handleChat(r.line("mod", "!call no", true), r.deps);
-  check("settling an open call locks it first", out === "settled" && r.said.some((x) => /Nobody called it/.test(x.text)), JSON.stringify(r.said.map((x) => x.text)));
+  check("settling an open call locks it first", out === "settled" && r.said.some((x) => /^Result: NO on "will he win\?"/.test(x.text)), JSON.stringify(r.said.map((x) => x.text)));
+  check("...and a result nobody called never says so", r.said.every((x) => !/nobody/i.test(x.text)), JSON.stringify(r.said.map((x) => x.text)));
   check("the copy never says nobody", Object.values(LIVE_COPY).every((v) => typeof v !== "string" || !/nobody/i.test(v)));
 }
 

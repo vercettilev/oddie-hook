@@ -89,8 +89,9 @@ const DEV_ON_AIR = new Map<string, string>(process.env.DATABASE_URL ? []
 
 /** A card is kept forever wherever it is fetched (immutable), so a new design
  *  needs a new address: bump this and every link asks for the new picture.
- *  2: how chat voted, when it voted against the result (24 Nov). */
-const CARD_VERSION = 2;
+ *  2: how chat voted, when it voted against the result (24 Nov).
+ *  3: nobody right is left unsaid; a price or a count says how it was read (29 Nov). */
+const CARD_VERSION = 3;
 const CALL_ID = /^\d{1,18}$/;
 /** Where a channel streams, as its card says it. */
 const CARD_WHERE: Record<Platform, string> = { kick: "Kick", twitch: "Twitch", youtube: "YouTube Live", x: "X Live" };
@@ -327,7 +328,7 @@ export function addChannelRoutes(r: Router, platform: Platform, d: ChannelPageDe
       const call = await settledCall(platform, ch.channelId, req.params.id).catch(() => null);
       if (call) {
         png = renderCardPng(renderCalledItCard({ question: call.question, outcome: call.outcome, channel: ch.name || ch.slug,
-          where: CARD_WHERE[platform], calledIt: call.calledIt, frameJpeg: call.frame, chatVoted: chatVoted(call) }));
+          where: CARD_WHERE[platform], calledIt: call.calledIt, frameJpeg: call.frame, chatVoted: chatVoted(call), how: call.said }));
         if (cards.size >= 64) cards.delete(cards.keys().next().value as string);
         cards.set(key, png);
       }
