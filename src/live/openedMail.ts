@@ -74,6 +74,8 @@ export interface Settled {
   winners: string[];
   /** The screen's picture was kept: the mail links it. */
   frame: boolean;
+  /** Oddie's own call on it, made as it opened (src/live/calls.ts oddieCalled): the mail says whether it held. */
+  oddie?: { pick: Side; why: string } | null;
 }
 
 /** Something the operator has to fix by hand (src/kick/routes.ts: the Kick voice signed out),
@@ -197,13 +199,15 @@ export function settledMail(s: Settled, ch: ChannelInfo | null, appBase: string,
   const called = against + (s.total === 0 ? "Nobody answered."
     : s.right === 0 ? `Nobody called it. ${s.total} answered.`
     : `${s.right} of ${s.total} called it: ${shown}${more}`);
+  // Oddie's own call and whether it held: how the operator sees, result by result, how good its calls are.
+  const own = s.oddie ? ` Oddie said ${s.oddie.pick}${oneLine(s.oddie.why) ? ` (${esc(oneLine(s.oddie.why))})` : ""}: ${s.oddie.pick === s.outcome ? "right" : "wrong"}.` : "";
   // The card's page is the channel's page with the card on top, so it stands in for that link here.
   const links: Array<[string, string]> = [
     ["The card", w.base + callPath(s.platform, w.slug, s.callId)],
     ...(s.frame ? [["What Oddie saw", `${w.base}/api/live/${s.platform}/${encodeURIComponent(w.slug)}/frame/${encodeURIComponent(s.callId)}`] as [string, string]] : []),
     ["Watch the stream", watchUrl(s.platform, w.slug, s.channelId)],
   ];
-  return { subject, html: page(lead, question, called, links, last) };
+  return { subject, html: page(lead, question, called + own, links, last) };
 }
 
 /** The mail for something the operator has to fix. */

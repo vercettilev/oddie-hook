@@ -15,7 +15,7 @@
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { storeDb, storeSchema, STORE_PERSISTENT } from "./markets.js";
-import { pointsAt, weekStart, type CallerRecord, type LiveCall, type LiveStore, type Platform, type Repeat, type Side, type Tally, type Winner } from "../live/calls.js";
+import { pointsAt, weekStart, type CallerRecord, type LiveCall, type LiveStore, type OddieCall, type Platform, type Repeat, type Side, type Tally, type Winner } from "../live/calls.js";
 
 const DDL = `
 CREATE TABLE IF NOT EXISTS live_channel (
@@ -101,6 +101,11 @@ ALTER TABLE live_call ADD COLUMN IF NOT EXISTS match_id text;
 -- How a price or viewer-count call was read, as said in chat ("BTC 1h candle
 -- opened ..., closed ... on Binance."): its card says it when nobody called it right.
 ALTER TABLE live_call ADD COLUMN IF NOT EXISTS said text;
+-- Oddie's own call on a room call (Lev, 29 Nov), made from one picture as the
+-- call opened and said in chat then: its side, and the few words it went by.
+-- Written once, while the call still takes answers, and never changed after.
+ALTER TABLE live_call ADD COLUMN IF NOT EXISTS oddie_pick text;
+ALTER TABLE live_call ADD COLUMN IF NOT EXISTS oddie_why text;
 CREATE UNIQUE INDEX IF NOT EXISTS live_call_match_idx ON live_call (platform, channel_id, match_id) WHERE match_id IS NOT NULL;
 -- The picture a call was settled on, kept so anybody can see what oddie saw
 -- (Lev, 27 Oct, after Dibs asked how a settle can be checked): one per call.
@@ -247,14 +252,16 @@ function readRepeat(v: string | undefined): Repeat | null {
 }
 
 type CallRow = { id: string; platform: Platform; channel_id: string; question: string; opened_at: Date; closes_at: Date;
-  timed: boolean | null; locked_at: Date | null; outcome: Side | null; settled_at: Date | null; match_id?: string | null };
+  timed: boolean | null; locked_at: Date | null; outcome: Side | null; settled_at: Date | null; match_id?: string | null;
+  oddie_pick?: string | null; oddie_why?: string | null };
 const callFrom = (r: CallRow): LiveCall => ({
   id: String(r.id), platform: r.platform, channelId: r.channel_id, question: r.question,
   openedAt: new Date(r.opened_at).getTime(), closesAt: new Date(r.closes_at).getTime(), timed: r.timed !== false,
   lockedAt: r.locked_at ? new Date(r.locked_at).getTime() : null, outcome: r.outcome,
   settledAt: r.settled_at ? new Date(r.settled_at).getTime() : null, matchId: r.match_id ?? null,
+  oddie: r.oddie_pick === "yes" || r.oddie_pick === "no" ? { pick: r.oddie_pick, why: r.oddie_why ?? "" } : null,
 });
-const CALL_COLS = `id, platform, channel_id, question, opened_at, closes_at, timed, locked_at, outcome, settled_at, match_id`;
+const CALL_COLS = `id, platform, channel_id, question, opened_at, closes_at, timed, locked_at, outcome, settled_at, match_id, oddie_pick, oddie_why`;
 const takingAnswers = (c: MemCall) => c.lockedAt === null && c.settledAt === null && c.canceledAt === null;
 
 export const liveStore: LiveStore = {
@@ -304,7 +311,7 @@ export const liveStore: LiveStore = {
       const id = String(++memSeq);
       const c: MemCall = { id, platform: i.platform, channelId: i.channelId, question: i.question, openedAt: i.openedAt, closesAt: i.closesAt,
         timed: i.timed, lockedAt: null, outcome: null, settledAt: null, canceledAt: null, yesCount: null, noCount: null, points: null,
-        openedById: i.openedById, openedByName: i.openedByName, matchId: i.matchId ?? null };
+        openedById: i.openedById, openedByName: i.openedByName, matchId: i.matchId ?? null, oddie: null };
       memCalls.set(id, c);
       return { ...c };
     }
@@ -414,6 +421,7 @@ export const liveStore: LiveStore = {
   topCaller: (platform, channelId, since, until) => topCaller(platform, channelId, { since, until }),
   saveFrame: (callId, jpeg, seen) => saveCallFrame(callId, jpeg, seen),
   keepSaid: (callId, said) => keepCallSaid(callId, said),
+  keepOddie: (callId, pick, why) => keepOddieCall(callId, pick, why),
   channelName: async (platform, channelId) => { const ch = await channelById(platform, channelId); return ch ? ch.name || ch.slug : null; },
   settledTimes: (platform, channelId, limit) => settledTimes(platform, channelId, limit),
   topCallers: async (platform, channelId, since, limit) =>
@@ -609,7 +617,9 @@ export interface StandingRow { userId: string; username: string; points: number;
 export interface CallSummary { id: string; question: string; outcome: Side | null; yes: number; no: number; points: number | null;
   closesAt: number; lockedAt: number | null; settledAt: number | null;
   /** Whether the picture the call was settled on is kept (callFrame). */
-  frame: boolean }
+  frame: boolean;
+  /** Oddie's own call on it, made as it opened; null when it made none. */
+  oddie: OddieCall | null }
 
 /** A window of settled calls, [since, until): the week's boards (Lev, 16 Oct).
  *  An end left out is open. */
@@ -795,15 +805,15 @@ export async function recentCalls(platform: Platform, channelId: string, limit =
       if (c.platform !== platform || c.channelId !== channelId || c.canceledAt !== null) continue;
       const t = await liveStore.tally(c.id);
       out.push({ id: c.id, question: c.question, outcome: c.outcome, yes: t.yes, no: t.no, points: c.points,
-        closesAt: c.closesAt, lockedAt: c.lockedAt, settledAt: c.settledAt, frame: memFrames.has(c.id) });
+        closesAt: c.closesAt, lockedAt: c.lockedAt, settledAt: c.settledAt, frame: memFrames.has(c.id), oddie: c.oddie ?? null });
       if (out.length >= limit) break;
     }
     return out;
   }
   await schema();
   const { rows } = await storeDb().query<{ id: string; question: string; outcome: Side | null; yes: number; no: number; points: number | null;
-    closes_at: Date; locked_at: Date | null; settled_at: Date | null; has_frame: boolean }>(
-    `SELECT c.id, c.question, c.outcome, c.points, c.closes_at, c.locked_at, c.settled_at,
+    closes_at: Date; locked_at: Date | null; settled_at: Date | null; has_frame: boolean; oddie_pick: string | null; oddie_why: string | null }>(
+    `SELECT c.id, c.question, c.outcome, c.points, c.closes_at, c.locked_at, c.settled_at, c.oddie_pick, c.oddie_why,
             count(p.*) FILTER (WHERE p.side = 'yes')::int AS yes, count(p.*) FILTER (WHERE p.side = 'no')::int AS no,
             EXISTS (SELECT 1 FROM live_call_frame f WHERE f.call_id = c.id) AS has_frame
        FROM live_call c LEFT JOIN live_pick p ON p.call_id = c.id
@@ -811,7 +821,8 @@ export async function recentCalls(platform: Platform, channelId: string, limit =
       GROUP BY c.id ORDER BY c.opened_at DESC LIMIT $3`, [platform, channelId, Math.max(1, Math.min(50, limit))]);
   return rows.map((r) => ({ id: String(r.id), question: r.question, outcome: r.outcome, yes: r.yes, no: r.no, points: r.points,
     closesAt: new Date(r.closes_at).getTime(), lockedAt: r.locked_at ? new Date(r.locked_at).getTime() : null,
-    settledAt: r.settled_at ? new Date(r.settled_at).getTime() : null, frame: r.has_frame === true }));
+    settledAt: r.settled_at ? new Date(r.settled_at).getTime() : null, frame: r.has_frame === true,
+    oddie: r.oddie_pick === "yes" || r.oddie_pick === "no" ? { pick: r.oddie_pick, why: r.oddie_why ?? "" } : null }));
 }
 
 /* ------------------------------------------------------ the front door --
@@ -953,6 +964,25 @@ export async function keepCallSaid(callId: string, said: string): Promise<void> 
   if (!STORE_PERSISTENT) { if (!memSaid.has(callId)) memSaid.set(callId, text); return; }
   await schema();
   await storeDb().query(`UPDATE live_call SET said = $2 WHERE id = $1 AND said IS NULL`, [callId, text]);
+}
+
+/** Keeps oddie's own call on a call (src/live/calls.ts oddieCalled): only the
+ *  first one, and only while the call still takes answers, so what was said
+ *  in chat as it opened is what stays. True when this one was kept. */
+export async function keepOddieCall(callId: string, pick: Side, why: string): Promise<boolean> {
+  const text = why.replace(/\s+/g, " ").trim().slice(0, 80);
+  if (!/^\d{1,18}$/.test(callId)) return false;
+  if (!STORE_PERSISTENT) {
+    const c = memCalls.get(callId);
+    if (!c || c.oddie || !takingAnswers(c)) return false;
+    c.oddie = { pick, why: text };
+    return true;
+  }
+  await schema();
+  const { rowCount } = await storeDb().query(
+    `UPDATE live_call SET oddie_pick = $2, oddie_why = $3
+      WHERE id = $1 AND oddie_pick IS NULL AND locked_at IS NULL AND settled_at IS NULL AND canceled_at IS NULL`, [callId, pick, text]);
+  return (rowCount ?? 0) > 0;
 }
 
 /** The largest picture kept: a full-size stream frame is a few hundred KB. */

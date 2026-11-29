@@ -103,6 +103,16 @@ const wonId = await settled("100", "will I win this game?", [["a", "yes"], ["b",
 const plainId = await settled("100", "will he clutch this?", [["a", "yes"], ["b", "yes"], ["c", "no"]], "yes", T + 3_600_000);
 const open = await liveStore.open({ platform: "kick", channelId: "100", question: "still open?", openedById: "host", openedByName: "host", openedAt: T + 7_200_000, closesAt: T + 9_000_000, timed: false });
 
+// Oddie's own call (29 Nov), kept as a call opens: beside the call on the channel's API, open or settled.
+const ownDone = await liveStore.open({ platform: "kick", channelId: "200", question: "will he land it?", openedById: "host", openedByName: "host", openedAt: T, closesAt: T + 30 * 60_000, timed: false });
+if (!ownDone) throw new Error("not opened");
+await liveStore.keepOddie!(ownDone.id, "no", "nose pointing down");
+await liveStore.pick(ownDone, "a", "a", "yes", T + 1_000);
+await liveStore.settle(ownDone.id, "yes", 100, T + 60_000);
+const ownOpen = await liveStore.open({ platform: "kick", channelId: "200", question: "and the next one?", openedById: "host", openedByName: "host", openedAt: T + 120_000, closesAt: T + 30 * 60_000, timed: false });
+if (!ownOpen) throw new Error("not opened");
+await liveStore.keepOddie!(ownOpen.id, "yes", "runway dead ahead");
+
 let pageIsOpen = true;
 const deps: ChannelPageDeps = {
   appBaseUrl: "https://app.oddie.fun/", pageHtml: () => shell, pageOpen: () => pageIsOpen, pageClosed: (res) => { res.status(404).end(); }, log: () => {},
@@ -147,6 +157,13 @@ try {
     data.recent.length === 2 && data.recent[0].id === plainId && data.recent[0].page === `/live/kick/streamer/call/${plainId}`
     && data.recent[1].id === wonId && data.recent[1].card === `/api/live/kick/streamer/card/${wonId}.png?v=3`, JSON.stringify(data.recent));
   check("the channel's own page is handed no call", (await (await get("/api/live/kick/streamer")).json() as Api).shown === null);
+  type Own = { current: { question: string; oddie: { pick: string; why: string } | null } | null; recent: Array<{ id: string; oddie: { pick: string; why: string } | null }> };
+  const own = await (await get("/api/live/kick/other")).json() as Own;
+  check("oddie's own call is on the API beside the call it was made on, open or settled (29 Nov)",
+    own.current?.question === "and the next one?" && own.current.oddie?.pick === "yes" && own.current.oddie.why === "runway dead ahead"
+    && own.recent[0]?.id === ownDone.id && own.recent[0].oddie?.pick === "no" && own.recent[0].oddie.why === "nose pointing down", JSON.stringify(own));
+  const none = await (await get("/api/live/kick/streamer")).json() as Own;
+  check("...and null on a call it made none on", none.current?.oddie === null && none.recent.length === 2 && none.recent.every((r) => r.oddie === null), JSON.stringify(none.recent));
   check("...nor is a page opened for a call that is not this channel's, not settled, or not a number",
     (await (await get(`/api/live/kick/other?call=${wonId}`)).json() as Api).shown === null
     && (await (await get(`/api/live/kick/streamer?call=${open?.id}`)).json() as Api).shown === null
@@ -168,6 +185,9 @@ check("the page knows a call's address under its channel's", live.includes("(?:\
 check("...draws the call's card on top, with one way to post it", live.includes('<section class="shown">') && live.includes(">Post on X</a>") && live.includes("esc(sh.post)"));
 check("...does not say that call a second time in the list under it", live.includes("return !sh || r.id !== sh.id;"));
 check("...and a settled call's Card link opens its page, not the bare picture", live.includes("esc(r.page)") && !live.includes("esc(r.card)"));
+check("...says oddie's own call under the open call, in its side's colour, and beside a settled one whether it held (29 Nov)",
+  live.includes(`'<p class="now__o">Oddie says <b class="' + (c.oddie.pick === "yes" ? "y" : "n")`) && live.includes("esc(c.oddie.why)")
+  && live.includes(`" · Oddie " + (r.oddie.pick === r.outcome ? "called it" : "said " + r.oddie.pick)`) && live.includes(`" · Oddie says " + String(w.oddie.pick).toUpperCase()`));
 
 console.log(failures === 0 ? "\nall call page checks passed.\n" : `\n${failures} call page check(s) FAILED.\n`);
 process.exit(failures === 0 ? 0 : 1);

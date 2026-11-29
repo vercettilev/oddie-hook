@@ -292,6 +292,10 @@ h2{font-family:var(--display);font-weight:400;font-size:16px;letter-spacing:.04e
   letter-spacing:.03em;text-transform:uppercase}
 .now__n .y{color:var(--yellow-deep)} .now__n .n{color:var(--pink-deep)}
 .now__how{margin:12px 0 0;font-size:15px;color:rgba(11,13,4,.72)}
+/* Oddie's own call on the open question (29 Nov), under the room's: its side in that side's colour, then what it went by. */
+.now__o{margin:12px 0 0;padding-top:10px;border-top:2px solid rgba(11,13,4,.14);font-size:15px;font-weight:700}
+.now__o b{font-family:var(--display);font-weight:400;font-size:17px;letter-spacing:.03em}
+.now__o .y{color:var(--yellow-deep)} .now__o .n{color:var(--pink-deep)}
 .now__how code{font-family:var(--mono);font-weight:800;background:var(--ink);color:var(--yellow);padding:2px 6px}
 /* A sticker beside the line it belongs to (8 Oct): the judge where oddie
    settles it, the waiting ghost between calls. Small, tilted, after the words. */
@@ -1007,6 +1011,9 @@ button,.btn,[role="button"]{-webkit-user-select:none;user-select:none;-webkit-to
         + '<p class="now__q">' + esc(c.question) + "</p>"
         + '<div class="bar" role="img" aria-label="' + c.yesPct + ' percent yes"><i style="width:' + (total ? c.yesPct : 50) + '%"></i></div>'
         + '<p class="now__n"><span class="y">YES ' + (total ? c.yesPct : 0) + "%</span><span class=\"n\">NO " + (total ? 100 - c.yesPct : 0) + "%</span></p>"
+        // Oddie's own call, made from one look at the stream as the call opened (Lev, 29 Nov).
+        + (c.oddie ? '<p class="now__o">Oddie says <b class="' + (c.oddie.pick === "yes" ? "y" : "n") + '">' + String(c.oddie.pick).toUpperCase() + "</b>"
+          + (c.oddie.why ? ": " + esc(c.oddie.why) : "") + "</p>" : "")
         + (c.locked ? '<p class="now__how">Calls are in. The result is next.</p>'
           : '<p class="now__how">Type <code>!yes</code> or <code>!no</code> in the stream chat. Earlier calls score more.</p>')
         + "</section>";
@@ -1017,7 +1024,8 @@ button,.btn,[role="button"]{-webkit-user-select:none;user-select:none;-webkit-to
       html += '<h2>Waiting for the result</h2><ul class="res wait">' + wt.map(function (w) {
         var t = w.yes + w.no;
         return '<li><p class="res__q">' + esc(w.question) + '</p><p class="res__m">'
-          + (t ? '<span class="y">YES ' + w.yesPct + "%</span> · " + t + (t === 1 ? " call" : " calls") : "no calls yet") + "</p></li>";
+          + (t ? '<span class="y">YES ' + w.yesPct + "%</span> · " + t + (t === 1 ? " call" : " calls") : "no calls yet")
+          + (w.oddie ? " · Oddie says " + String(w.oddie.pick).toUpperCase() : "") + "</p></li>";
       }).join("") + "</ul>";
     }
     if (!c && !wt.length) {
@@ -1041,6 +1049,8 @@ button,.btn,[role="button"]{-webkit-user-select:none;user-select:none;-webkit-to
         return '<li class="' + (r.outcome === "yes" ? "y" : "n") + '"><p class="res__q">' + esc(r.question) + "</p>"
           + '<p class="res__m"><span class="' + (r.outcome === "yes" ? "y" : "n") + '">' + String(r.outcome).toUpperCase() + "</span> · "
           + p + "% said YES · " + t + (t === 1 ? " call" : " calls")
+          // Oddie's own call on it, and whether it held.
+          + (r.oddie ? " · Oddie " + (r.oddie.pick === r.outcome ? "called it" : "said " + r.oddie.pick) : "")
           // The most a right call earned: earlier ones scored more, so "each" stopped being true.
           + (r.points ? " · up to +" + r.points : "") + (r.settledAt ? " · " + ago(r.settledAt) : "")
           // The call as a picture to post (Lev, 3 Nov): the question, the result, who called it.

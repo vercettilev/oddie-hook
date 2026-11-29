@@ -61,6 +61,18 @@
  * NO when the stream ends first. Three minutes of answers too, so it runs
  * behind the show's other calls instead of holding the room for hours.
  *
+ * ODDIE CALLS IT TOO (Lev, 29 Nov: "bakalım oddie'yi kendi yayınınızda
+ * yenebilecek misiniz"). On a room call whose stream oddie reads, oddie looks
+ * at the stream once as the call opens and says its own YES or NO in chat,
+ * with the few words of the picture it went by (src/games/screen.ts
+ * pickScreen, src/live/screenCalls.ts). Said before anybody knows the answer
+ * and kept with the call the moment it is said, once, so it is never changed
+ * with hindsight. The result line then says whether oddie called it and who
+ * beat it. Oddie's call is no answer in the room: it is not in the tally, it
+ * scores no points and never ranks, and it has no say in the result, which
+ * comes off the screen or from a mod as before. Never on a price or a
+ * viewer count (their answer is not on the stream), and never on a market.
+ *
  * Platform-free on purpose: Kick is the first adapter (src/kick), Twitch plugs
  * into the same engine with its own client, and YouTube (src/youtube) runs it
  * votes only (deps.votesOnly).
@@ -270,7 +282,12 @@ export interface LiveCall {
   settledAt: number | null;
   /** The FACEIT match this call is about: oddie opened it and settles it (src/live/gameCalls.ts). */
   matchId: string | null;
+  /** Oddie's own call on it, made as it opened (oddieCalled). Absent or null: oddie made none. */
+  oddie?: OddieCall | null;
 }
+
+/** Oddie's own call on a question: its side, and the few words of the picture it went by. */
+export interface OddieCall { pick: Side; why: string }
 
 export interface Tally { yes: number; no: number }
 
@@ -381,22 +398,36 @@ export const LIVE_COPY = {
    *  loud. `star` is the streamer's name on a call about them: a YES the room
    *  voted against is theirs, "<star> didn't check the chat." Never on a NO,
    *  which would be a jab at somebody who just lost. `url` is the call's own
-   *  page (callPageUrl), where its card is. */
-  settled: (q: string, outcome: Side, right: number, total: number, _top: number, url: string, winners: Named[] = [], star: string | null = null, repeats = false) => {
+   *  page (callPageUrl), where its card is.
+   *
+   *  ODDIE'S OWN CALL ON IT (Lev, 29 Nov; oddieCalled), `oddie`, goes beside
+   *  the result: "oddie called it, so did @a @b." when it was right, and when
+   *  it was wrong the ones who were right are the ones who beat it: "oddie
+   *  said no. Beat oddie: @a @b." Null where oddie made no call: the line is
+   *  as it always was. */
+  settled: (q: string, outcome: Side, right: number, total: number, _top: number, url: string, winners: Named[] = [], star: string | null = null, repeats = false, oddie: Side | null = null) => {
     const it = `Result: ${outcome.toUpperCase()} on "${short(q, 50)}"`;
     const where = url ? ` Card: ${url}` : "";
+    const own = oddie === null ? "" : oddie === outcome ? " oddie called it" : ` oddie said ${oddie}`;
+    const ownAlone = own ? `${own}.` : "";
     // A round of a repeat opens the next by itself (reopenRepeat): nothing to
     // tell about !call (Lev, 26 Nov, before Isaac's repeat death call).
-    if (!total) return repeats ? `${it}${where}` : `${it} The next one opens with !call.${where}`;
+    if (!total) return repeats ? `${it}${ownAlone}${where}` : `${it}${ownAlone} The next one opens with !call.${where}`;
     const voted = chatVotedOf(outcome, right, total);
     const wrong = voted && voted !== outcome ? ` Chat voted ${voted}.${star && outcome === "yes" ? ` ${star} didn't check the chat.` : ""}` : "";
     // NOBODY RIGHT IS LEFT UNSAID (Lev, 29 Nov): "Nobody called it." after a
     // streamer's own wrong call made a working call read as an empty room.
     // The result, and how a price or a count was read in front of it, is enough.
-    if (!right) return `${it}${wrong}${where}`;
+    if (!right) return `${it}${wrong}${ownAlone}${where}`;
     const shown = [...winners].sort((a, b) => runOf(b) - runOf(a));
-    return `${it}${wrong} Called it: ${shown.length ? who(shown, right) : `${right} of ${total}`}.${where}`;
+    const names = shown.length ? who(shown, right) : `${right} of ${total}`;
+    const called = oddie === null ? ` Called it: ${names}.` : oddie === outcome ? `${own}, so did ${names}.` : `${own}. Beat oddie: ${names}.`;
+    return `${it}${wrong}${called}${where}`;
   },
+  /** Oddie's own call, said once as a call opens (oddieCalled): its side, the
+   *  few words of the picture it went by, and what to type against it. */
+  oddieCall: (pick: Side, why: string) =>
+    `oddie says ${pick.toUpperCase()}${why ? `: ${why}` : ""}. Think it's wrong? !${pick === "yes" ? "no" : "yes"}`,
   /** The screen gave the call up (screenGivesUp): the mods settle it. */
   screenUnsure: (q: string) => `No sure result on "${short(q, 50)}" from the screen. Mods: !call yes or !call no settles it.`,
   /** !me, to the person who asked. Never a link: it is said on every platform. */
@@ -508,6 +539,10 @@ export interface LiveStore {
   /** Keeps how a price or viewer-count call was read, as said in chat, for its
    *  card (CalledItCard.how). Absent: nothing kept. */
   keepSaid?(callId: string, said: string): Promise<void>;
+  /** Keeps oddie's own call on a call still taking answers, once: true only
+   *  for the call that was kept, so it is said in chat once and never
+   *  replaced. Absent: oddie makes no call of its own. */
+  keepOddie?(callId: string, pick: Side, why: string): Promise<boolean>;
   /** The channel as its streamer is called, for a result about them (LIVE_COPY.settled). Absent: never named. */
   channelName?(platform: Platform, channelId: string): Promise<string | null>;
   /** When the channel's latest results came in, newest first: where this stream's run of them starts. */
@@ -1355,13 +1390,13 @@ export async function handleChat(msg: ChatMessage, deps: LiveDeps): Promise<stri
   await deps.predictionEnd?.(target, cmd.outcome).catch(() => {});
   await unpinIfIdle(deps, msg);
   const { url, star } = await resultExtras(deps, target);
-  await sayQuiet(deps, msg, LIVE_COPY.settled(target.question, cmd.outcome, done.right, done.total, done.top, url, done.winners, star, await repeatsAfter(target, deps)));
+  await sayQuiet(deps, msg, LIVE_COPY.settled(target.question, cmd.outcome, done.right, done.total, done.top, url, done.winners, star, await repeatsAfter(target, deps), target.oddie?.pick ?? null));
   await sayStreamTop(deps, msg, now);
   deps.log("live call settled", { platform: msg.platform, channel: msg.channelId, id: target.id, outcome: cmd.outcome, right: done.right, total: done.total });
   // The operator's mail (src/live/openedMail.ts): a person's call has its result. Not oddie's own match calls.
   if (target.matchId === null) {
     reportSettled({ platform: msg.platform, channelId: msg.channelId, callId: target.id, question: target.question, outcome: cmd.outcome,
-      source: "streamer", by: msg.senderName, right: done.right, total: done.total, winners: (done.winners ?? []).map((x) => x.name), frame: false });
+      source: "streamer", by: msg.senderName, right: done.right, total: done.total, winners: (done.winners ?? []).map((x) => x.name), frame: false, oddie: target.oddie ?? null });
   }
   await reopenRepeat(target, deps);
   return "settled";
@@ -1401,13 +1436,13 @@ export async function settleOnScreen(call: LiveCall, outcome: Side, seen: string
   await unpinIfIdle(deps, call);
   const { url, star } = await resultExtras(deps, call);
   // What was read off the screen stays with the kept picture, not in the chat line.
-  await sayQuiet(deps, call, LIVE_COPY.settled(call.question, outcome, done.right, done.total, done.top, url, done.winners, star, await repeatsAfter(call, deps)));
+  await sayQuiet(deps, call, LIVE_COPY.settled(call.question, outcome, done.right, done.total, done.top, url, done.winners, star, await repeatsAfter(call, deps), call.oddie?.pick ?? null));
   await sayStreamTop(deps, call, now);
   deps.log("live call settled", { platform: call.platform, channel: call.channelId, id: call.id, outcome, right: done.right, total: done.total, by: "screen" });
   // The operator's mail (src/live/openedMail.ts), with the picture it was settled on.
   if (call.matchId === null) {
     reportSettled({ platform: call.platform, channelId: call.channelId, callId: call.id, question: call.question, outcome,
-      source: "screen", right: done.right, total: done.total, winners: (done.winners ?? []).map((x) => x.name), frame: Boolean(frame && deps.store.saveFrame) });
+      source: "screen", right: done.right, total: done.total, winners: (done.winners ?? []).map((x) => x.name), frame: Boolean(frame && deps.store.saveFrame), oddie: call.oddie ?? null });
   }
   await reopenRepeat(call, deps);
   return true;
@@ -1429,14 +1464,31 @@ export async function settleWindowOut(call: LiveCall, minutes: number, deps: Liv
   await deps.predictionEnd?.(call, "no").catch(() => {});
   await unpinIfIdle(deps, call);
   const { url, star } = await resultExtras(deps, call);
-  await sayQuiet(deps, call, `${LIVE_COPY.windowOut(minutes)} ${LIVE_COPY.settled(call.question, "no", done.right, done.total, done.top, url, done.winners, star, await repeatsAfter(call, deps))}`);
+  await sayQuiet(deps, call, `${LIVE_COPY.windowOut(minutes)} ${LIVE_COPY.settled(call.question, "no", done.right, done.total, done.top, url, done.winners, star, await repeatsAfter(call, deps), call.oddie?.pick ?? null)}`);
   await sayStreamTop(deps, call, now);
   deps.log("live call settled", { platform: call.platform, channel: call.channelId, id: call.id, outcome: "no", right: done.right, total: done.total, by: "window", minutes });
   if (call.matchId === null) {
     reportSettled({ platform: call.platform, channelId: call.channelId, callId: call.id, question: call.question, outcome: "no",
-      source: "screen", right: done.right, total: done.total, winners: (done.winners ?? []).map((x) => x.name), frame: false });
+      source: "screen", right: done.right, total: done.total, winners: (done.winners ?? []).map((x) => x.name), frame: false, oddie: call.oddie ?? null });
   }
   await reopenRepeat(call, deps);
+  return true;
+}
+
+/**
+ * ODDIE'S OWN CALL, KEPT AND THEN SAID (Lev, 29 Nov; the screen pass asks it,
+ * src/live/screenCalls.ts). Kept first: the store takes one per call, and
+ * only while the call still takes answers, so a restart or a second pass
+ * never says a second one, and a call that locked or got its result while
+ * the picture was being read gets none. The call in hand carries it from
+ * then on, so a result that comes in the same pass says it too. False when
+ * it was not kept, and then nothing is said.
+ */
+export async function oddieCalled(call: LiveCall, pick: Side, why: string, deps: LiveDeps): Promise<boolean> {
+  if (!deps.store.keepOddie || !(await deps.store.keepOddie(call.id, pick, why))) return false;
+  call.oddie = { pick, why };
+  await sayQuiet(deps, call, LIVE_COPY.oddieCall(pick, why));
+  deps.log("oddie's own call", { platform: call.platform, channel: call.channelId, id: call.id, pick, why });
   return true;
 }
 

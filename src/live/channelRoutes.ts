@@ -276,11 +276,13 @@ export function addChannelRoutes(r: Router, platform: Platform, d: ChannelPageDe
       current: current && tally ? {
         question: current.question, closesAt: new Date(current.closesAt).toISOString(), timed: current.timed,
         locked: current.timed && Date.now() >= current.closesAt, yes: tally.yes, no: tally.no, yesPct: yesPct(tally),
+        // Oddie's own call on it, made as it opened (src/live/calls.ts oddieCalled); null when it made none.
+        oddie: current.oddie ?? null,
       } : null,
       // Locked, answers in, the result still to come: a new call took the room.
       waiting: unsettled.filter((c) => c.lockedAt !== null).map((c) => {
         const t = tallyOf(c.id);
-        return { question: c.question, yes: t.yes, no: t.no, yesPct: yesPct(t) };
+        return { question: c.question, yes: t.yes, no: t.no, yesPct: yesPct(t), oddie: c.oddie ?? null };
       }),
       shown: shown ? {
         id: shown.id, question: shown.question, outcome: shown.outcome,
@@ -290,6 +292,7 @@ export function addChannelRoutes(r: Router, platform: Platform, d: ChannelPageDe
       recent: recent.filter((c) => c.settledAt !== null).map((c) => ({
         id: c.id, question: c.question, outcome: c.outcome, yes: c.yes, no: c.no, points: c.points,
         settledAt: c.settledAt ? new Date(c.settledAt).toISOString() : null,
+        oddie: c.oddie,
         // The picture oddie settled it on, when the screen did (src/live/screenCalls.ts).
         frame: c.frame ? `/api/live/${platform}/${encodeURIComponent(ch.slug)}/frame/${c.id}` : null,
         // The call as a picture to post after the show (the card route below), and the page that carries it.

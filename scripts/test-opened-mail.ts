@@ -148,6 +148,15 @@ console.log("\nwhat mails: a person's call has its result");
 }
 {
   const r = room();
+  await handleChat(r.line("mod", "!call will he win this game?", true), r.deps);
+  const call = (await liveStore.unsettled("kick", "100"))[0]!;
+  await liveStore.keepOddie!(call.id, "no", "two down");
+  await handleChat(r.line("mod", "!call yes", true), r.deps);
+  check("oddie's own call on it goes with the result (29 Nov)",
+    settled()[0]?.oddie?.pick === "no" && settled()[0]?.oddie?.why === "two down", JSON.stringify(settled()[0]));
+}
+{
+  const r = room();
   await handleChat(r.line("mod", "!call clutch?", true), r.deps);
   await handleChat(r.line("mod", "!call cancel", true), r.deps);
   check("a canceled call mails no result", settled().length === 0 && opened().length === 1);
@@ -278,6 +287,12 @@ console.log("\nthe mails themselves");
   const against = settledMail({ kind: "settled", platform: "twitch", channelId: "7", callId: "43", question: "will I win this game?", outcome: "yes",
     source: "screen", right: 1, total: 4, winners: ["ana"], frame: true }, { slug: "bee_empire", name: "Bee" }, base);
   check("a result the room voted against says so, before who called it", against.html.includes("<b>Chat voted no.</b> 1 of 4 called it: @ana"), against.html);
+  const own = (pick: "yes" | "no", why: string) => settledMail({ kind: "settled", platform: "twitch", channelId: "7", callId: "44", question: "will he clutch?", outcome: "yes",
+    source: "screen", right: 1, total: 2, winners: ["ana"], frame: false, oddie: { pick, why } }, { slug: "bee_empire", name: "Bee" }, base).html;
+  check("oddie's own call is in the result mail, with what it went by and whether it held (29 Nov)",
+    own("no", "two down <1v3>").includes("1 of 2 called it: @ana Oddie said no (two down &lt;1v3&gt;): wrong.")
+    && own("yes", "").includes("1 of 2 called it: @ana Oddie said yes: right."), own("no", "two down <1v3>"));
+  check("...and a call it made none on says nothing of it", !screen.html.includes("Oddie said") && !against.html.includes("Oddie said"));
   check("...also when nobody called it, and never from two answers",
     settledMail({ kind: "settled", platform: "kick", channelId: "9", callId: "7", question: "q?", outcome: "no", source: "streamer", by: "mod", right: 0, total: 3, winners: [], frame: false }, null, base)
       .html.includes("<b>Chat voted yes.</b> Nobody called it. 3 answered."));

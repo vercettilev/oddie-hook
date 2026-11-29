@@ -74,6 +74,18 @@
  * yes or no, and settles only where the strong model copies the same number
  * into the same answer, twice in a row: once a round, a few cents.
  *
+ * ODDIE'S OWN CALL (Lev, 29 Nov). A room call that just opened gets one look
+ * of another kind, at once: not "is it decided?" but "what do you say?"
+ * (src/games/screen.ts pickScreen). The answer goes to chat as oddie's own
+ * call and is kept with the call (src/live/calls.ts oddieCalled), before
+ * anybody knows the result. One picture, one answer, asked once: a second
+ * answer could differ, and a call made a minute in is made with hindsight, so
+ * a call older than ODDIE_CALL_WITHIN_MS gets none. It goes through the same
+ * doors as any look (the channel reads its stream, the stream is live, a game
+ * is on, the day's budget is not spent) and runs beside the pass's looks,
+ * never in front of them. It has no say in the result: the reader that
+ * settles is asked its own question and never sees oddie's call.
+ *
  * WHAT IT NEVER DOES. It never looks in the first minute of a call, so the
  * last match's result screen, still up when the next call opens, cannot
  * settle it. It never looks at a channel that said !matches off, at a stream
@@ -84,7 +96,7 @@ import { screenBudgetSpent } from "../games/screenBudget.js";
 import { createHash } from "node:crypto";
 import { personFixOutage } from "../inference.js";
 import { callScope, deathWindowOf, roundNotMatch, statRule } from "../games/screen.js";
-import { isRoomCall, screenGivesUp, settleOnScreen, settleWindowOut, type LiveCall, type LiveDeps } from "./calls.js";
+import { isRoomCall, oddieCalled, screenGivesUp, settleOnScreen, settleWindowOut, type LiveCall, type LiveDeps } from "./calls.js";
 
 /** How often an open room call's picture is read: a result screen does not stay up long. */
 export const SCREEN_EVERY_MS = 4_000;
@@ -147,6 +159,11 @@ export const SCREEN_OPS_COPY: Record<"billing" | "auth" | "config", string> = {
   config: `oddie can't settle calls from the screen right now: no model key is set on Railway (INFERENCE_API_KEY).\n\n${OPEN_CALLS}`,
 };
 
+/** Oddie makes its own call only this soon after a call opens: later it would be made with hindsight. */
+export const ODDIE_CALL_WITHIN_MS = 45_000;
+/** A picture that could not be taken, or a reader that did not answer, is tried this many times in that time. */
+export const ODDIE_CALL_TRIES = 3;
+
 /** A call opened this soon after the channel's last result may open on that result, still on screen. */
 export const SCREEN_LINGER_MS = 5 * 60_000;
 /** A round on a whole game opened soon after a result first looks this late (6 Nov, Warzone):
@@ -166,6 +183,8 @@ const spent = new Map<string, { hour: number; n: number }>();
 const liveAt = new Map<string, { at: number; live: boolean }>();
 /** What each channel streams now, asked as often as whether it is live: a category no game is never read. */
 const gameAt = new Map<string, { at: number; game: string | null }>();
+/** How often oddie's own call was tried on each new call; ODDIE_CALL_TRIES once the reader has answered. */
+const ownTries = new Map<string, number>();
 let channelsAt = 0;
 let channelInfo = new Map<string, { name: string; matchCalls: boolean }>();
 let outageUntil = 0;
@@ -175,7 +194,7 @@ let listedAt = 0;
 
 /** Test seam. */
 export function _resetScreens(): void {
-  looks.clear(); handed.clear(); spent.clear(); liveAt.clear(); gameAt.clear(); channelInfo = new Map(); channelsAt = 0; outageUntil = 0;
+  looks.clear(); handed.clear(); spent.clear(); liveAt.clear(); gameAt.clear(); ownTries.clear(); channelInfo = new Map(); channelsAt = 0; outageUntil = 0;
   alertedAt.clear(); listed = []; listedAt = 0;
 }
 
@@ -276,10 +295,13 @@ export async function watchScreens(deps: LiveDeps): Promise<number> {
   const open = new Set(calls.map((c) => c.id));
   for (const id of looks.keys()) if (!open.has(id)) looks.delete(id);
   for (const id of spent.keys()) if (!open.has(id)) spent.delete(id);
+  for (const id of ownTries.keys()) if (!open.has(id)) ownTries.delete(id);
   const unsettled = new Set(listed.map((c) => c.id));
   for (const id of handed) if (!unsettled.has(id)) handed.delete(id);
   if (!calls.length) return 0;
   const chans = await channelsNow(deps, now);
+  // Oddie's own call on the calls that just opened, beside this pass's looks.
+  const own = oddieCallsThem(deps, source, calls, chans, now);
   const windowOf = (c: LiveCall): number | null => {
     const ch = chans.get(keyOf(c));
     // Only where the screen reads this channel at all: an end nobody watched is no NO.
@@ -312,7 +334,7 @@ export async function watchScreens(deps: LiveDeps): Promise<number> {
     looks.set(c.id, { nextAt: c.openedAt + grace, decided: null, clear: !soon, pic: null, readAt: c.openedAt, gap: 0 });
   }
   const due = left.filter((c) => now >= looks.get(c.id)!.nextAt).sort((a, b) => looks.get(a.id)!.nextAt - looks.get(b.id)!.nextAt);
-  if (!due.length) return ended;
+  if (!due.length) { await own; return ended; }
   const take: Array<{ call: LiveCall; name: string }> = [];
   for (const call of due) {
     if (take.length >= SCREENS_PER_PASS) break;
@@ -324,10 +346,68 @@ export async function watchScreens(deps: LiveDeps): Promise<number> {
   }
   // Side by side: three streams' reads take as long as one.
   const outs = await Promise.all(take.map(({ call, name }) => lookOnce(deps, source, call, name, now)));
+  await own;
   const settled = outs.filter(Boolean).length;
   // A call this pass settled leaves the list at the next pass, not five seconds on.
   if (settled) listedAt = 0;
   return settled + ended;
+}
+
+/** A reader error only a person can fix (no balance, a refused key) pauses
+ *  every look, and the operator hears it at most once every three hours.
+ *  True when the error was one. */
+async function readerOut(deps: LiveDeps, e: unknown, now: number): Promise<boolean> {
+  const fix = personFixOutage((e as Error).message);
+  if (!fix) return false;
+  outageUntil = now + SCREEN_OUTAGE_MS;
+  deps.log("screen paused: the reader is out", { why: fix, err: (e as Error).message.slice(0, 200) });
+  const last = alertedAt.get(fix);
+  if (deps.alertOps && (last === undefined || now - last >= SCREEN_ALERT_GAP_MS)) {
+    alertedAt.set(fix, now);
+    await deps.alertOps(SCREEN_OPS_COPY[fix]).catch(() => {});
+  }
+  return true;
+}
+
+/**
+ * ODDIE'S OWN CALL on each room call that just opened and has none (the
+ * header says why and when). A door that is shut this pass is tried again at
+ * the next, while the call is still new: a channel connected a moment ago, or
+ * a stream whose state was last asked before it went live. Never throws.
+ */
+async function oddieCallsThem(deps: LiveDeps, source: NonNullable<LiveDeps["screen"]>, calls: LiveCall[],
+  chans: Map<string, { name: string; matchCalls: boolean }>, now: number): Promise<void> {
+  if (!source.pick || !deps.store.keepOddie) return;
+  try {
+    const fresh = calls.filter((c) => !c.oddie && c.lockedAt === null && now - c.openedAt <= ODDIE_CALL_WITHIN_MS
+      && (ownTries.get(c.id) ?? 0) < ODDIE_CALL_TRIES);
+    const take: Array<{ call: LiveCall; name: string }> = [];
+    for (const call of fresh) {
+      if (take.length >= SCREENS_PER_PASS) break;
+      const ch = chans.get(keyOf(call));
+      if (!ch || !ch.matchCalls || !(await isLive(deps, call, now)) || (await notAGame(deps, call, now)) || (await screenBudgetSpent(now))) continue;
+      take.push({ call, name: ch.name });
+    }
+    await Promise.all(take.map(({ call, name }) => ownCallOnce(deps, source, call, name, now)));
+  } catch (e) {
+    deps.log("screen: oddie's own call not made", { err: (e as Error).message.slice(0, 200) });
+  }
+}
+
+/** One picture, one answer, said in chat and kept with the call. */
+async function ownCallOnce(deps: LiveDeps, source: NonNullable<LiveDeps["screen"]>, call: LiveCall, name: string, now: number): Promise<void> {
+  ownTries.set(call.id, (ownTries.get(call.id) ?? 0) + 1);
+  try {
+    const jpeg = await source.grab(call.platform, call.channelId);
+    if (!jpeg) return;
+    const p = await source.pick!(jpeg, call.question, name, gameAt.get(keyOf(call))?.game ?? null);
+    // The reader has answered: it is never asked this call again, whatever it said.
+    ownTries.set(call.id, ODDIE_CALL_TRIES);
+    deps.log("screen pick", { platform: call.platform, channel: call.channelId, id: call.id, pick: p?.pick ?? null, sure: p?.sure ?? null, why: p?.why ?? null, full: p?.full ?? null });
+    if (p) await oddieCalled(call, p.pick, p.why, deps);
+  } catch (e) {
+    if (!(await readerOut(deps, e, now))) deps.log("screen: oddie's own call not made", { platform: call.platform, channel: call.channelId, id: call.id, err: (e as Error).message.slice(0, 200) });
+  }
 }
 
 /**
@@ -422,16 +502,7 @@ async function lookOnce(deps: LiveDeps, source: NonNullable<LiveDeps["screen"]>,
     return false;
   } catch (e) {
     l.nextAt = now + everyOf(call);
-    const fix = personFixOutage((e as Error).message);
-    if (fix) {
-      outageUntil = now + SCREEN_OUTAGE_MS;
-      deps.log("screen paused: the reader is out", { why: fix, err: (e as Error).message.slice(0, 200) });
-      const last = alertedAt.get(fix);
-      if (deps.alertOps && (last === undefined || now - last >= SCREEN_ALERT_GAP_MS)) {
-        alertedAt.set(fix, now);
-        await deps.alertOps(SCREEN_OPS_COPY[fix]).catch(() => {});
-      }
-    } else deps.log("screen: call not read", { platform: call.platform, channel: call.channelId, id: call.id, err: (e as Error).message.slice(0, 200) });
+    if (!(await readerOut(deps, e, now))) deps.log("screen: call not read", { platform: call.platform, channel: call.channelId, id: call.id, err: (e as Error).message.slice(0, 200) });
     return false;
   }
 }

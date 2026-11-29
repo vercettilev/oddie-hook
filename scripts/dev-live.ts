@@ -58,12 +58,14 @@ for (const c of channels) {
   await saveChannel({ ...c, avatar: null, accessToken: null, refreshToken: null, tokenExpiresAt: null, active: true });
 }
 
-/** One call: opened, answered, settled at the given times, with the picture when there is one. */
+/** One call: opened, answered, settled at the given times, with the picture when there is one.
+ *  `oddie`: its own call on it, kept as the call opens, the way the screen pass keeps one. */
 async function call(ch: (typeof channels)[number], question: string, openedAt: number, picks: Array<[string, Side, number]>,
-  outcome: Side | null, settledAfter: number, frame?: Buffer): Promise<void> {
+  outcome: Side | null, settledAfter: number, frame?: Buffer, oddie?: [Side, string]): Promise<void> {
   const c = await liveStore.open({ platform: ch.platform, channelId: ch.channelId, question, openedById: "host", openedByName: ch.slug,
     openedAt, closesAt: openedAt + 30 * 60_000, timed: false });
   if (!c) throw new Error(`could not open "${question}"`);
+  if (oddie) await liveStore.keepOddie?.(c.id, oddie[0], oddie[1]);
   for (const [name, side, after] of picks) await liveStore.pick(c, name.toLowerCase(), name, side, openedAt + after);
   if (!outcome) return;
   await liveStore.settle(c.id, outcome, 100, openedAt + settledAfter);
@@ -77,13 +79,13 @@ const pic = (i: number) => frames[i] ?? fallbackPicture;
 await call(showdown, "Can Ondrej beat StanCifka?", now - 8 * DAY, [["uncleogac", "no", 40_000], ["pink_peony_rose", "no", 90_000], ["levvercetti", "yes", 20_000]], "no", 16 * 60_000);
 await call(bee, "will BTC close the next 5m candle green?", now - 3 * DAY, [["litre46", "yes", 30_000], ["cryptonana", "no", 60_000]], "yes", 5 * 60_000);
 await call(aleksa, "Will Aleksa finish the run in under 8:00?", now - 2 * DAY - 3 * 3_600_000, [["VSProtocol", "no", 25_000], ["sol_mika", "yes", 70_000]], "no", 9 * 60_000, pic(2));
-await call(aleksa, "will aleksa finish the run in under 10:00?", now - 2 * DAY - 2 * 3_600_000, [["VSProtocol", "yes", 15_000], ["sol_mika", "yes", 50_000], ["degenpanda", "no", 80_000]], "yes", 11 * 60_000, pic(1));
-await call(aleksa, "Will Aleksa crack the top 10 with 1066+ points this run?", now - 2 * DAY - 3_600_000, [["VSProtocol", "no", 30_000], ["degenpanda", "yes", 45_000], ["sol_mika", "no", 90_000]], "no", 12 * 60_000, pic(0));
+await call(aleksa, "will aleksa finish the run in under 10:00?", now - 2 * DAY - 2 * 3_600_000, [["VSProtocol", "yes", 15_000], ["sol_mika", "yes", 50_000], ["degenpanda", "no", 80_000]], "yes", 11 * 60_000, pic(1), ["no", "timer already past six minutes"]);
+await call(aleksa, "Will Aleksa crack the top 10 with 1066+ points this run?", now - 2 * DAY - 3_600_000, [["VSProtocol", "no", 30_000], ["degenpanda", "yes", 45_000], ["sol_mika", "no", 90_000]], "no", 12 * 60_000, pic(0), ["no", "score well under the pace"]);
 await call(showdown, "Can Roothlus beat StanCifka?", now - DAY, [["mozaiiic", "yes", 50_000], ["uncleogac", "no", 70_000]], "no", 16 * 60_000);
 // The room voted the other way (chatVoted): the card and the call's page say so.
 await call(showdown, "Can Vib beat StanCifka?", now - 3 * 3_600_000, [["mozaiiic", "no", 20_000], ["uncleogac", "no", 40_000], ["pink_peony_rose", "no", 60_000], ["sol_mika", "yes", 75_000]], "yes", 16 * 60_000);
 if (process.env.DEV_LIVE_CALL) {
-  await call(showdown, "Can StanCifka win this game?", now - 3 * 60_000, [["mozaiiic", "yes", 20_000], ["uncleogac", "yes", 40_000], ["pink_peony_rose", "no", 60_000]], null, 0);
+  await call(showdown, "Can StanCifka win this game?", now - 3 * 60_000, [["mozaiiic", "yes", 20_000], ["uncleogac", "yes", 40_000], ["pink_peony_rose", "no", 60_000]], null, 0, undefined, ["no", "fewer cards in hand"]);
 }
 console.log(`dev-live: ${channels.length} channels, ${frames.length ? `${frames.length} real frames` : "stand-in pictures (offline)"}${process.env.DEV_LIVE_CALL ? ", one call taking answers" : ""}`);
 

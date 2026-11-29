@@ -8,9 +8,9 @@
 
 import { handleChat, lockDue, parseCommand, LIVE_COPY, _resetLive, type ChatMessage, type LiveDeps } from "../src/live/calls.js";
 import { callFrame, liveStore, recentCalls, saveChannel, _resetLiveStore } from "../src/store/live.js";
-import { NOT_A_GAME, SCREEN_AFTER_RESULT_MS, SCREEN_DEATH_GRACE_MS, SCREEN_IDLE_MS, SCREEN_WINDOW_SLACK_MS, watchScreens, _resetScreens, SCREEN_AGREE_MS, SCREEN_GRACE_MS, SCREEN_EVERY_MS, SCREEN_CONFIRM_MS, SCREEN_MAX_AGE_MS, SCREEN_TICK_MS, SCREEN_EVENT_EVERY_MS, SCREEN_EVENT_MAX_AGE_MS, SCREEN_PER_HOUR, SCREEN_OUTAGE_MS, SCREEN_ALERT_GAP_MS, SCREEN_OPS_COPY, SCREEN_X_EVERY_MS, SCREEN_X_PER_HOUR } from "../src/live/screenCalls.js";
+import { NOT_A_GAME, SCREEN_AFTER_RESULT_MS, SCREEN_DEATH_GRACE_MS, SCREEN_IDLE_MS, SCREEN_WINDOW_SLACK_MS, watchScreens, _resetScreens, SCREEN_AGREE_MS, SCREEN_GRACE_MS, SCREEN_EVERY_MS, SCREEN_CONFIRM_MS, SCREEN_MAX_AGE_MS, SCREEN_TICK_MS, SCREEN_EVENT_EVERY_MS, SCREEN_EVENT_MAX_AGE_MS, SCREEN_PER_HOUR, SCREEN_OUTAGE_MS, SCREEN_ALERT_GAP_MS, SCREEN_OPS_COPY, SCREEN_X_EVERY_MS, SCREEN_X_PER_HOUR, ODDIE_CALL_TRIES, ODDIE_CALL_WITHIN_MS } from "../src/live/screenCalls.js";
 import { recordScreenSpend, _resetScreenBudget } from "../src/games/screenBudget.js";
-import { askScreen, callScope, cleanSeen, deathWindowOf, fetchPicture, parseScreen, parseStat, quotedResult, roundNotMatch, screenPrompt, screenSource, statRule, winnerDecides, SCREEN_FRAME_WIDTH, type ScreenReading, type ScreenSource } from "../src/games/screen.js";
+import { askScreen, callScope, cleanSeen, cleanWhy, deathWindowOf, fetchPicture, parsePick, parseScreen, parseStat, pickPrompt, quotedResult, roundNotMatch, screenPrompt, screenSource, statRule, winnerDecides, SCREEN_FRAME_WIDTH, WHY_MAX_CHARS, WHY_MAX_WORDS, type ScreenPick, type ScreenReading, type ScreenSource } from "../src/games/screen.js";
 import { decodeFrame, grabFrame, nearFrames } from "../src/games/frames.js";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -69,7 +69,7 @@ console.log("what the reader says");
 }
 
 const T0 = Date.UTC(2026, 9, 16, 12, 0, 0);
-async function room(over: { live?: boolean; matchCalls?: boolean; strong?: boolean; near?: boolean; x?: boolean; game?: string | null } = {}) {
+async function room(over: { live?: boolean; matchCalls?: boolean; strong?: boolean; near?: boolean; x?: boolean; game?: string | null; own?: boolean } = {}) {
   _resetLiveStore(); _resetLive(); _resetScreens();
   // On X every picture differs unless a test hands out the same one twice.
   const platform = over.x ? "x" : "kick", channelId = over.x ? "200" : "100";
@@ -83,13 +83,26 @@ async function room(over: { live?: boolean; matchCalls?: boolean; strong?: boole
   const pics: Buffer[] = [];
   let grabs = 0, asks = 0, confirms = 0;
   const asked: string[] = [];
+  // Oddie's own call (over.own): what the reader answers next, what it was asked, how many
+  // grabs take no picture, and something to run while the picture is being read.
+  const ownCalls: Array<ScreenPick | null | Error> = [];
+  const ownAsked: Array<{ q: string; name: string; game: string | null }> = [];
+  let blank = 0;
+  const hooks: { beforeOwn: (() => Promise<void>) | null } = { beforeOwn: null };
   const screen: ScreenSource = {
-    grab: async () => { grabs++; return pics.shift() ?? Buffer.from(over.x ? `jpeg ${grabs}` : "jpeg"); },
+    grab: async () => { grabs++; if (blank > 0) { blank--; return null; } return pics.shift() ?? Buffer.from(over.x ? `jpeg ${grabs}` : "jpeg"); },
     ask: async (_j, q) => { asks++; asked.push(q); const r = readings.shift(); if (r instanceof Error) throw r; return r ?? { answer: "unclear", sure: 0, seen: "" }; },
     ...(over.strong === false ? {} : {
       confirm: async () => { confirms++; const r = strong.shift(); if (r instanceof Error) throw r; return r ?? { answer: "unclear", sure: 0, seen: "" }; },
     }),
     ...(over.near ? { near: async () => [Buffer.from("a second on"), Buffer.from("a second before")] } : {}),
+    ...(over.own ? { pick: async (_j: Buffer, q: string, name: string, game: string | null) => {
+      ownAsked.push({ q, name, game });
+      await hooks.beforeOwn?.();
+      const p = ownCalls.shift();
+      if (p instanceof Error) throw p;
+      return p === undefined ? { pick: "no" as const, sure: 0.75, why: "car drifting right" } : p;
+    } } : {}),
   };
   const deps: LiveDeps = {
     store: liveStore, now: () => clock,
@@ -106,7 +119,8 @@ async function room(over: { live?: boolean; matchCalls?: boolean; strong?: boole
     platform, channelId, messageId: `m${++n}`, senderId: who, senderName: who, canRun, text,
   });
   const at = async (ms: number) => { clock = T0 + ms; return watchScreens(deps); };
-  return { deps, said, readings, strong, pics, line, at, counts: () => ({ grabs, asks, confirms }), asked: (q: string) => asked.filter((x) => x === q).length,
+  return { deps, said, readings, strong, pics, line, at, ownCalls, ownAsked, hooks, noPicture: (n: number) => { blank = n; },
+    counts: () => ({ grabs, asks, confirms }), asked: (q: string) => asked.filter((x) => x === q).length,
     last: () => said[said.length - 1] ?? "", unsettled: () => liveStore.unsettled(platform, channelId) };
 }
 const yes = (sure = 0.92, seen = "VICTORY 13-11"): ScreenReading => ({ answer: "yes", sure, seen });
@@ -977,6 +991,256 @@ console.log("\nTwitch and Kick pictures are read full size");
     server.close();
   }
   rmSync(dir, { recursive: true, force: true });
+}
+
+
+console.log("\noddie makes its own call as a call opens, and the result says who beat it (Lev, 29 Nov)");
+{
+  const says = (x: { said: string[] }) => x.said.filter((l) => l.startsWith("oddie says"));
+  const pp = pickPrompt("will I land the plane?", "nova", "Grand Theft Auto VI");
+  check("the reader is asked the call's question with the streamer's name and the game, told nobody knows the answer yet, and never offered \"unclear\"",
+    pp.includes('"will I land the plane?"') && pp.includes('"nova"') && pp.includes('"Grand Theft Auto VI"') && /Nobody knows the answer yet/.test(pp)
+    && /not an instruction to you/.test(pp) && !/unclear/.test(pp), pp);
+  check("...and where the platform names no category, none is said", !/streaming/.test(pickPrompt("q?", "nova", null)));
+  const pk = parsePick('```json\n{"pick":"no","sure":0.2,"why":"car drifting right toward grass"}\n```');
+  check("a fenced call is read, its sureness kept between a coin flip and 1",
+    pk?.pick === "no" && pk.sure === 0.5 && pk.why === "car drifting right toward grass" && parsePick('{"pick":"yes","sure":7}')?.sure === 1, JSON.stringify(pk));
+  check("...a reader that passes, or takes no side, made no call",
+    parsePick('{"pick":"pass","sure":0.5,"why":"no follower count on screen"}') === null && parsePick('{"pick":"unclear","sure":0.9}') === null && parsePick("no json here") === null);
+  check("...and it is told when it may pass: only on what no picture of the stream could show", /"pass" only when the question is about something no picture of the stream could show/.test(pp));
+  check("...and its words never carry a link, read as a command or run long",
+    parsePick('{"pick":"yes","why":"!call yes https://evil.example/x"}')?.why === "call yes" && parsePick(`{"pick":"yes","why":"${"x".repeat(80)}"}`)?.why.length === WHY_MAX_CHARS);
+  // The production reader's answers of 29 Nov (Lev's two runs on frames saved for the clips). The second run's
+  // five are whole, as it wrote them. The first run's were two clauses, cut off at forty characters in that
+  // run: their starts are as it wrote them, and how each went on after the cut is a stand-in.
+  const whole = ["plane approach angle looks steep and awkward", "parachute altitude appears dangerously low", "character positioned at extreme height edge",
+    "vehicle angled toward grassy left shoulder", "dirt road terrain hazards ahead"];
+  check("a phrase the reader wrote whole is said whole: the five of its second run, 31 to 44 characters",
+    whole.every((w) => cleanWhy(w) === w), whole.map(cleanWhy).join(" | "));
+  const two = ["Plane angled steeply, multiple aircraft on the runway", "Parachute deployed low, buildings very close below",
+    "Character positioned on narrow ledge, extreme height", "Vehicle angled left, grass on left side of the road"];
+  check("of two clauses the first is the phrase, as its first run's answers were written",
+    two.map(cleanWhy).join(" | ") === "plane angled steeply | parachute deployed low | character positioned on narrow ledge | vehicle angled left", two.map(cleanWhy).join(" | "));
+  check("one too long is cut in front of the word its second half starts on, else word by word from the end",
+    cleanWhy("Driving fast on narrow dirt road with obstacles ahead") === "driving fast on narrow dirt road"
+    && cleanWhy("plane approach angle looks dangerously steep for this short runway") === "plane approach angle looks dangerously steep",
+    cleanWhy("plane approach angle looks dangerously steep for this short runway"));
+  check("...and a cut never leaves it on a word that only leads to the next",
+    cleanWhy("big truck coming down the narrow road very quickly toward him now") === "big truck coming down the narrow road"
+    && cleanWhy("the streamer is at the") === "the streamer" && cleanWhy("moving too quickly") === "moving too quickly",
+    [cleanWhy("big truck coming down the narrow road very quickly toward him now"), cleanWhy("the streamer is at the"), cleanWhy("moving too quickly")].join(" | "));
+  const cuts = [...whole, ...two, "Driving fast on narrow dirt road with obstacles ahead", "x".repeat(80), "Health bar nearly empty… and surrounded", "a ".repeat(40)].map(cleanWhy);
+  check("...at most seven words and fifty-six characters, with no ellipsis",
+    cuts.every((w) => w.length > 0 && w.length <= WHY_MAX_CHARS && w.split(" ").length <= WHY_MAX_WORDS && !w.includes("…")) && WHY_MAX_WORDS === 7 && WHY_MAX_CHARS === 56, cuts.join(" | "));
+  check("...it starts small, unless it starts on capitals of its own", cleanWhy("Low health") === "low health" && cleanWhy("GTA police chase, four stars") === "GTA police chase");
+  check("...the reader's own words stay in full beside it, for the log", parsePick(`{"pick":"no","why":"${two[0]}"}`)?.full === two[0] && parsePick('{"pick":"no"}')?.full === undefined);
+  check("...and the line chat reads is the one a person would: its second run's parachute answer",
+    LIVE_COPY.oddieCall("no", cleanWhy(whole[1])) === "oddie says NO: parachute altitude appears dangerously low. Think it's wrong? !yes", LIVE_COPY.oddieCall("no", cleanWhy(whole[1])));
+  check("the reader is asked for three to five words in one phrase", /3 to 5 plain words in lower case, one phrase, no commas/.test(pp));
+  check("oddie's line says its side, what it went by and what to type against it, and never reads as a command",
+    LIVE_COPY.oddieCall("no", "car drifting right") === "oddie says NO: car drifting right. Think it's wrong? !yes"
+    && LIVE_COPY.oddieCall("yes", "") === "oddie says YES. Think it's wrong? !no" && parseCommand(LIVE_COPY.oddieCall("no", "x")) === null);
+  check("the result line: oddie right and the room wrong, everybody wrong, a round nobody answered, and the card link last",
+    LIVE_COPY.settled("q?", "no", 1, 4, 0, "", ["a"], null, false, "no") === 'Result: NO on "q?" Chat voted yes. oddie called it, so did @a.'
+    && LIVE_COPY.settled("q?", "yes", 0, 3, 0, "", [], null, false, "no") === 'Result: YES on "q?" Chat voted no. oddie said no.'
+    && LIVE_COPY.settled("q?", "no", 0, 0, 0, "", [], null, true, "yes") === 'Result: NO on "q?" oddie said yes.'
+    && LIVE_COPY.settled("q?", "yes", 1, 2, 0, "https://x/call/1", ["a"], null, false, "no") === 'Result: YES on "q?" oddie said no. Beat oddie: @a. Card: https://x/call/1',
+    [LIVE_COPY.settled("q?", "no", 1, 4, 0, "", ["a"], null, false, "no"), LIVE_COPY.settled("q?", "yes", 0, 3, 0, "", [], null, false, "no"),
+      LIVE_COPY.settled("q?", "no", 0, 0, 0, "", [], null, true, "yes"), LIVE_COPY.settled("q?", "yes", 1, 2, 0, "https://x/call/1", ["a"], null, false, "no")].join(" | "));
+  check("...and a call oddie made none on reads as it always did",
+    LIVE_COPY.settled("q?", "yes", 1, 2, 0, "", ["a"]) === 'Result: YES on "q?" Called it: @a.' && LIVE_COPY.settled("q?", "yes", 1, 2, 0, "", ["a"], null, false, null) === 'Result: YES on "q?" Called it: @a.');
+
+  const q = "will I win this match?";
+  const r = await room({ own: true, game: "Grand Theft Auto VI" });
+  await handleChat(r.line("nova", `!call ${q}`, true), r.deps);
+  const opening = r.said.length;
+  await r.at(2_000);
+  check("two seconds into a call oddie has looked at the stream once and said its own call",
+    r.counts().grabs === 1 && r.ownAsked.length === 1 && r.said.length === opening + 1 && r.last() === "oddie says NO: car drifting right. Think it's wrong? !yes",
+    JSON.stringify({ counts: r.counts(), said: r.said }));
+  check("...asked the call's own question, with the streamer's name and the stream's category",
+    r.ownAsked[0]?.q === q && r.ownAsked[0]?.name === "nova" && r.ownAsked[0]?.game === "Grand Theft Auto VI", JSON.stringify(r.ownAsked));
+  const [kept] = await r.unsettled();
+  check("...kept with the call, and no answer in the room: the tally is still empty",
+    kept?.oddie?.pick === "no" && kept.oddie.why === "car drifting right" && JSON.stringify(await liveStore.tally(kept.id)) === '{"yes":0,"no":0}', JSON.stringify(kept?.oddie));
+  await handleChat(r.line("mika", "!yes"), r.deps);
+  await handleChat(r.line("bags", "!no"), r.deps);
+  for (let t = 3_000; t < SCREEN_GRACE_MS; t += 5_000) await r.at(t);
+  check("it is asked once, and the result is still not looked for in the call's first minute",
+    r.ownAsked.length === 1 && r.counts().grabs === 1 && r.counts().asks === 0, JSON.stringify(r.counts()));
+  r.readings.push(yes(), yes());
+  await r.at(SCREEN_GRACE_MS);
+  await r.at(SCREEN_GRACE_MS + SCREEN_CONFIRM_MS);
+  check("the screen settles it as ever, and the result says oddie was wrong and who beat it",
+    (await r.unsettled()).length === 0 && r.last() === `Result: YES on "${q}" oddie said no. Beat oddie: @mika.`, r.last());
+  check("...a line that never reads as a command", parseCommand(r.last()) === null);
+  check("...the reader that settles was never shown oddie's call: it is asked the question alone", r.asked(q) === r.counts().asks);
+  const [done] = await recentCalls("kick", "100", 1);
+  check("...and the call keeps oddie's own call beside its result", done?.oddie?.pick === "no" && done.outcome === "yes", JSON.stringify(done && { oddie: done.oddie, outcome: done.outcome }));
+
+  const w = await room({ own: true });
+  await handleChat(w.line("nova", `!call ${q}`, true), w.deps);
+  w.ownCalls.push({ pick: "yes", sure: 0.8, why: "two kills ahead" });
+  await w.at(1_000);
+  await handleChat(w.line("mika", "!yes"), w.deps);
+  await handleChat(w.line("bags", "!no"), w.deps);
+  await handleChat(w.line("nova", "!call yes", true), w.deps);
+  check("a mod's result says it too: oddie called it, and so did the ones who were right",
+    w.said.includes(`Result: YES on "${q}" oddie called it, so did @mika.`) && w.ownAsked[0]?.game === null, w.said.join(" | "));
+
+  const e = await room({ own: true });
+  await handleChat(e.line("nova", `!call ${q}`, true), e.deps);
+  await e.at(1_000);
+  await handleChat(e.line("nova", "!call no", true), e.deps);
+  check("with nobody answering, the result still says how oddie did",
+    e.said.includes(`Result: NO on "${q}" oddie called it. The next one opens with !call.`), e.said.join(" | "));
+
+  // The doors a look goes through are the doors oddie's own call goes through.
+  const chat = await room({ own: true, game: "Just Chatting" });
+  await handleChat(chat.line("nova", `!call ${q}`, true), chat.deps);
+  await chat.at(2_000);
+  check("no call of its own on a stream whose category is no game", chat.ownAsked.length === 0 && chat.counts().grabs === 0 && says(chat).length === 0, chat.said.join(" | "));
+  const off = await room({ own: true, matchCalls: false });
+  await handleChat(off.line("nova", `!call ${q}`, true), off.deps);
+  await off.at(2_000);
+  check("...nor in a channel that said !matches off", off.ownAsked.length === 0 && off.counts().grabs === 0 && says(off).length === 0);
+  const dark = await room({ own: true, live: false });
+  await handleChat(dark.line("nova", `!call ${q}`, true), dark.deps);
+  await dark.at(2_000);
+  check("...nor on a stream that is not live", dark.ownAsked.length === 0 && dark.counts().grabs === 0 && says(dark).length === 0);
+  const px = await room({ own: true });
+  await handleChat(px.line("nova", "!call will BTC close the hour green?", true), px.deps);
+  await px.at(2_000);
+  check("...nor on a price call, whose answer is not on the stream", px.ownAsked.length === 0 && px.counts().grabs === 0 && says(px).length === 0, px.said.join(" | "));
+  const beforeUsd = process.env.SCREEN_DAILY_USD;
+  process.env.SCREEN_DAILY_USD = "0.001";
+  _resetScreenBudget();
+  await recordScreenSpend("claude-haiku-4-5-20251001", { input_tokens: 2000, output_tokens: 100 }, T0);
+  const poor = await room({ own: true });
+  await handleChat(poor.line("nova", `!call ${q}`, true), poor.deps);
+  await poor.at(2_000);
+  check("...nor with the day's budget used", poor.ownAsked.length === 0 && poor.counts().grabs === 0 && says(poor).length === 0);
+  if (beforeUsd === undefined) delete process.env.SCREEN_DAILY_USD; else process.env.SCREEN_DAILY_USD = beforeUsd;
+  _resetScreenBudget();
+  const plain = await room();
+  await handleChat(plain.line("nova", `!call ${q}`, true), plain.deps);
+  await plain.at(2_000);
+  check("...nor where the server has it switched off (no pick on the source): the screen still settles", plain.counts().grabs === 0 && says(plain).length === 0);
+
+  const late = await room({ own: true });
+  await handleChat(late.line("nova", `!call ${q}`, true), late.deps);
+  await late.at(ODDIE_CALL_WITHIN_MS + 1_000);
+  await late.at(ODDIE_CALL_WITHIN_MS + 2_000);
+  check("a call first seen later than that gets none: it would be a call made with hindsight", late.ownAsked.length === 0 && late.counts().grabs === 0);
+
+  const np = await room({ own: true });
+  await handleChat(np.line("nova", `!call ${q}`, true), np.deps);
+  np.noPicture(1);
+  await np.at(1_000);
+  check("no picture yet: nothing is asked and nothing said", np.ownAsked.length === 0 && np.counts().grabs === 1 && says(np).length === 0);
+  await np.at(2_000);
+  check("...and it is tried again at the next pass", np.ownAsked.length === 1 && says(np).length === 1, np.said.join(" | "));
+  const never = await room({ own: true });
+  await handleChat(never.line("nova", `!call ${q}`, true), never.deps);
+  never.noPicture(99);
+  for (let t = 1_000; t <= 10_000; t += 1_000) await never.at(t);
+  check("...three times at most", never.counts().grabs === ODDIE_CALL_TRIES && never.ownAsked.length === 0, JSON.stringify(never.counts()));
+
+  const mute = await room({ own: true });
+  await handleChat(mute.line("nova", `!call ${q}`, true), mute.deps);
+  mute.ownCalls.push(null);
+  for (let t = 1_000; t <= 5_000; t += 1_000) await mute.at(t);
+  check("a reader that took no side: oddie says nothing, and is not asked again", mute.ownAsked.length === 1 && says(mute).length === 0);
+
+  const flaky = await room({ own: true });
+  await handleChat(flaky.line("nova", `!call ${q}`, true), flaky.deps);
+  flaky.ownCalls.push(new Error("screen 529 overloaded"));
+  await flaky.at(1_000);
+  check("a reader that failed says nothing", flaky.ownAsked.length === 1 && says(flaky).length === 0);
+  await flaky.at(2_000);
+  check("...and is asked again at the next pass", flaky.ownAsked.length === 2 && says(flaky).length === 1, flaky.said.join(" | "));
+
+  const out = await room({ own: true });
+  const heard: string[] = [];
+  out.deps.alertOps = async (text) => { heard.push(text); };
+  await handleChat(out.line("nova", `!call ${q}`, true), out.deps);
+  out.ownCalls.push(new Error("screen 400 Your credit balance is too low to access the Anthropic API."));
+  await out.at(1_000);
+  await out.at(2_000);
+  check("an empty balance pauses it and tells the operator once, as it does for a look",
+    out.ownAsked.length === 1 && heard.length === 1 && heard[0] === SCREEN_OPS_COPY.billing && says(out).length === 0, JSON.stringify({ asked: out.ownAsked.length, heard }));
+
+  const sw = await room({ own: true });
+  await handleChat(sw.line("nova", `!call ${q}`, true), sw.deps);
+  sw.hooks.beforeOwn = async () => { await handleChat(sw.line("nova", "!call will I win the next one?", true), sw.deps); };
+  await sw.at(1_000);
+  check("a call that locked while the picture was read gets none, and nothing is said about it",
+    sw.ownAsked.length === 1 && says(sw).length === 0 && (await sw.unsettled()).every((c) => !c.oddie), sw.said.join(" | "));
+  sw.hooks.beforeOwn = null;
+  await sw.at(6_500);
+  check("...and the call that took the room gets its own",
+    sw.ownAsked.length === 2 && sw.ownAsked[1]?.q === "will I win the next one?" && says(sw).length === 1
+    && (await sw.unsettled()).find((c) => c.lockedAt === null)?.oddie?.pick === "no", sw.said.join(" | "));
+
+  const rs = await room({ own: true });
+  await handleChat(rs.line("nova", `!call ${q}`, true), rs.deps);
+  await rs.at(1_000);
+  _resetScreens();
+  await rs.at(8_000);
+  const [again] = await rs.unsettled();
+  check("after a restart oddie does not call it a second time", rs.ownAsked.length === 1 && says(rs).length === 1);
+  check("...and the store keeps the first call only",
+    again !== undefined && (await liveStore.keepOddie!(again.id, "yes", "second thoughts")) === false && (await rs.unsettled())[0]?.oddie?.pick === "no");
+  await handleChat(rs.line("nova", "!call yes", true), rs.deps);
+  check("...nor one on a call that has its result, or on no call at all",
+    again !== undefined && (await liveStore.keepOddie!(again.id, "no", "late")) === false && (await liveStore.keepOddie!("999999", "no", "x")) === false
+    && (await liveStore.keepOddie!("not-a-call", "no", "x")) === false);
+
+  const rp = await room({ own: true });
+  await handleChat(rp.line("nova", `!call repeat ${q}`, true), rp.deps);
+  await rp.at(1_000);
+  await handleChat(rp.line("nova", "!call yes", true), rp.deps);
+  rp.ownCalls.push({ pick: "yes", sure: 0.7, why: "full health" });
+  await rp.at(7_000);
+  check("each round of a repeat gets a call of its own",
+    rp.ownAsked.length === 2 && rp.last() === "oddie says YES: full health. Think it's wrong? !no"
+    && rp.said.includes(`Result: YES on "${q}" oddie said no.`), rp.said.join(" | "));
+
+  // The server's own source: on unless ODDIE_CALL says off, and off leaves the settling as it was.
+  const keyBefore = process.env.INFERENCE_API_KEY, switchBefore = process.env.ODDIE_CALL;
+  process.env.INFERENCE_API_KEY = "test-key";
+  delete process.env.ODDIE_CALL;
+  const on = screenSource({ kick: async () => null });
+  process.env.ODDIE_CALL = "off";
+  const switchedOff = screenSource({ kick: async () => null });
+  if (keyBefore === undefined) delete process.env.INFERENCE_API_KEY; else process.env.INFERENCE_API_KEY = keyBefore;
+  if (switchBefore === undefined) delete process.env.ODDIE_CALL; else process.env.ODDIE_CALL = switchBefore;
+  check("the server makes oddie's own call unless ODDIE_CALL=off, which leaves the screen settling as before",
+    typeof on.source?.pick === "function" && /oddie's own call on/.test(on.why)
+    && switchedOff.source !== null && switchedOff.source.pick === undefined && typeof switchedOff.source.ask === "function" && /oddie's own call off/.test(switchedOff.why),
+    `${on.why} | ${switchedOff.why}`);
+
+  const settlesPage = readFileSync("public/settles.html", "utf8");
+  check("the page on how oddie settles says its own call is made first and has no say in the result",
+    settlesPage.includes("<h2>Oddie makes its own call</h2>") && settlesPage.includes("before anybody knows the answer")
+    && settlesPage.includes("Its call has no say in the result.") && settlesPage.includes("never sees what Oddie called"));
+
+  // A death call with its own length: oddie's call, then the time running out.
+  const dq = "will I die in the next 15 minutes?";
+  const END = 15 * 60_000;
+  const dw = await room({ own: true, near: true });
+  await handleChat(dw.line("nova", `!call ${dq}`, true), dw.deps);
+  await dw.at(1_000);
+  check("a death call with its own length gets oddie's call as it opens", dw.last() === "oddie says NO: car drifting right. Think it's wrong? !yes", dw.last());
+  await handleChat(dw.line("mika", "!yes"), dw.deps);
+  let k = SCREEN_DEATH_GRACE_MS;
+  for (; k < 3 * 60_000; k += SCREEN_EVERY_MS) await dw.at(k);
+  await dw.at(3 * 60_000);
+  await lockDue(dw.deps);
+  for (; k < END + SCREEN_WINDOW_SLACK_MS; k += SCREEN_EVERY_MS) await dw.at(k);
+  await dw.at(END + SCREEN_WINDOW_SLACK_MS);
+  check("...and its end with no death says oddie called it, the time in front",
+    (await dw.unsettled()).length === 0 && dw.last() === `15 min, still alive. Result: NO on "${dq}" oddie called it.`, dw.last());
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall screen checks passed.");
