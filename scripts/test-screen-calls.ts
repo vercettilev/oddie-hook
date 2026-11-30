@@ -9,7 +9,7 @@
 import { handleChat, lockDue, parseCommand, LIVE_COPY, _resetLive, type ChatMessage, type LiveDeps } from "../src/live/calls.js";
 import { callFrame, keepMoment, keepOddieCall, labeledMoments, liveStore, momentStats, oddieFrame, recentCalls, saveChannel, saveOddieFrame, settledCalls, _resetLiveStore, _setMomentCap, MOMENT_FRAMES_MB } from "../src/store/live.js";
 import { learningCurve, oddieScore, questionKey, recordFor, recordWhy, RECORD_HERE_MAX, RECORD_SAY_ELSEWHERE_MIN, RECORD_SAY_MIN, type OddieRecord, type PastCall } from "../src/live/oddieRecord.js";
-import { chanceOf, features, learnFor, oddieDecides, GUARD_CALLS, GUARD_MIN, GUARD_SURE, LAST_WITHIN_MS } from "../src/live/oddieLearn.js";
+import { chanceOf, features, learnFor, oddieDecides, GUARD_CALLS, GUARD_MIN, GUARD_SURE, LAST_WHY, LAST_WITHIN_MS } from "../src/live/oddieLearn.js";
 import { NOT_A_GAME, SCREEN_AFTER_RESULT_MS, SCREEN_DEATH_GRACE_MS, SCREEN_IDLE_MS, SCREEN_WINDOW_SLACK_MS, watchScreens, _resetScreens, SCREEN_AGREE_MS, SCREEN_GRACE_MS, SCREEN_EVERY_MS, SCREEN_CONFIRM_MS, SCREEN_MAX_AGE_MS, SCREEN_TICK_MS, SCREEN_EVENT_EVERY_MS, SCREEN_EVENT_MAX_AGE_MS, SCREEN_PER_HOUR, SCREEN_OUTAGE_MS, SCREEN_ALERT_GAP_MS, SCREEN_OPS_COPY, SCREEN_X_EVERY_MS, SCREEN_X_PER_HOUR, ODDIE_CALL_AFTER_RESULT_MS, ODDIE_CALL_TRIES, ODDIE_CALL_WITHIN_MS, MOMENT_EVERY_MS } from "../src/live/screenCalls.js";
 import { recordScreenSpend, _resetScreenBudget } from "../src/games/screenBudget.js";
 import { askScreen, callScope, cleanSeen, cleanWhy, deathWindowOf, fetchPicture, parsePick, parseScreen, parseStat, pickPrompt, pickScreen, quotedResult, shrinkFrame, PICK_MODEL, roundNotMatch, screenPrompt, screenSource, statRule, winnerDecides, SCREEN_FRAME_WIDTH, WHY_MAX_CHARS, WHY_MAX_WORDS, type ScreenPick, type ScreenReading, type ScreenSource } from "../src/games/screen.js";
@@ -1424,8 +1424,8 @@ Take a side, yes or no, even when the picture says little: a call from the scene
   const leanYes = learnFor(now, ["nova"], gta, lean, 0.7)!;
   const leanNo = learnFor(now, ["nova"], gta, lean, 0.3)!;
   check("on a question that leans one way it learns how often it happens and how little the reader's yes says: a yes the reader is 70 % sure of is a no",
-    leanYes.rows === 60 && leanYes.chance < 0.25 && leanYes.use && leanYes.guard.calls === GUARD_CALLS && GUARD_CALLS === 60
-    && leanYes.guard.learned < leanYes.guard.reader, JSON.stringify(leanYes));
+    leanYes.rows === 60 && leanYes.chance < 0.25 && leanYes.use && leanYes.guard.calls === 60 && GUARD_CALLS === 400
+    && leanYes.guard.learned < leanYes.guard.reader && leanYes.last === "no", JSON.stringify(leanYes));
   const recLean = recordFor(now, ["nova"], gta, lean);
   const turned = oddieDecides({ pick: "yes", sure: 0.7, why: "police closing in" }, leanYes, recLean);
   check("...so oddie turns the reader's YES, and chat hears the count that turned it",
@@ -1433,9 +1433,17 @@ Take a side, yes or no, even when the picture says little: a call from the scene
   const agreed = oddieDecides({ pick: "no", sure: 0.7, why: "full armor on" }, leanNo, recLean);
   check("...and where it agrees with the reader, chat hears what the reader saw, said as sure as oddie has learned to be",
     agreed.pick === "no" && !agreed.turned && agreed.why === "full armor on" && Math.abs(agreed.sure - (1 - leanNo.chance)) < 1e-12 && agreed.sure > 0.7, JSON.stringify(agreed));
-  check("a turn no count chat could hear backs is not made: the reader's call stands",
-    JSON.stringify(oddieDecides({ pick: "yes", sure: 0.7, why: "police closing in" }, leanYes, null)) === JSON.stringify({ pick: "yes", sure: 0.7, why: "police closing in", turned: false })
-    && JSON.stringify(oddieDecides({ pick: "yes", sure: 0.7, why: "police closing in" }, leanYes, h("yyy"))) === JSON.stringify({ pick: "yes", sure: 0.7, why: "police closing in", turned: false }));
+  const readerYes = { pick: "yes" as const, sure: 0.7, why: "police closing in" };
+  const stands = JSON.stringify({ pick: "yes", sure: 0.7, why: "police closing in", turned: false });
+  check("where no count backs the turn, the channel's last result can: chat hears it went the new way last time",
+    JSON.stringify(oddieDecides(readerYes, leanYes, null)) === JSON.stringify({ pick: "no", sure: 1 - leanYes.chance, why: "didn't happen last time", turned: true })
+    && oddieDecides(readerYes, leanYes, h("yyy")).why === "didn't happen last time" && LAST_WHY.no === "didn't happen last time" && LAST_WHY.yes === "happened last time"
+    && oddieDecides({ pick: "no", sure: 0.7, why: "full armor on" }, { ...leanYes, chance: 0.8, last: "yes" }, h("nnn")).why === "happened last time");
+  check("...the count comes first where both back it",
+    oddieDecides(readerYes, leanYes, recLean).why === "happened 1 of the last 10 times");
+  check("a turn nothing chat could hear backs is not made: the reader's call stands",
+    JSON.stringify(oddieDecides(readerYes, { ...leanYes, last: null }, null)) === stands
+    && JSON.stringify(oddieDecides(readerYes, { ...leanYes, last: "yes" }, h("yyy"))) === stands);
   check("what it learned is used only once it has been the better guess on GUARD_MIN calls or more",
     learnFor(now, ["nova"], gta, lean.slice(-(GUARD_MIN - 1)), 0.7)?.use === false && learnFor(now, ["nova"], gta, lean.slice(-GUARD_MIN), 0.7)?.use === true && GUARD_MIN === 20);
   check("...never where it has been no better than the reader, and then oddie says the reader's call",

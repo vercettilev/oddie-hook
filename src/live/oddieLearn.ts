@@ -13,11 +13,12 @@
  *
  * WHAT JUST HAPPENED (Lev, 30 Nov: "valorantta öğrenme işi gta 6'dan iyi
  * çalışmalıydı"). How often a question comes out yes says nothing where it is
- * half and half, as a Valorant round is. What does: on the recorded rounds a
- * team that won the round before won the next 68 % of the time, one that lost
- * it 37 % (217 rounds whose round before was read), and after a lost pistol
- * round 1 in 13. So the last result is something it can learn, for any
- * question: nothing says what it means; the results do.
+ * half and half, as a round is. What can: in recorded CS2 rounds a team that
+ * won the round before won the next 69 % of the time, one that lost it 39 %,
+ * and after a lost pistol round 2 in 15 (the economy). So the last result is
+ * something it can learn, for any question: nothing says what it means; the
+ * results do. In Valorant the same is weak (56 % against 46 % on the new
+ * rounds whose round before was read), and nothing there is learned.
  *
  * A GUARD. What it learned is used only where it has been the better guess on
  * the latest calls of that game and question (GUARD_CALLS of them, at least
@@ -28,29 +29,40 @@
  * the reader saw.
  *
  * WHAT CHAT HEARS. Oddie's line says what it went by. Where what it learned
- * turns the reader's side, the line says the count that turned it
- * (oddieRecord.ts recordWhy: "happened 2 of the last 10 times"); where no
- * count chat could hear backs the turn, the reader's call stands. The count
- * is made from the results, never written by a model.
+ * turns the reader's side, the line says what backs the turn: the count
+ * (oddieRecord.ts recordWhy: "happened 2 of the last 10 times"), or else the
+ * channel's last result (LAST_WHY: "didn't happen last time"). Where nothing
+ * chat could hear backs it, the reader's call stands. What is said is made
+ * from the results, never written by a model.
  *
- * MEASURED (30 Nov, ~/oddie-outreach/2026-11-30-practice-3: replay.mts,
- * replay-output.txt). This file itself, replayed on the reader's saved answers
- * (claude-haiku-5-5, the picture alone) to recorded Kick streams, call by call
- * in the order they opened, each with only the reads it would have had live:
+ * MEASURED (30 Nov to 1 Dec, ~/oddie-outreach/2026-11-30-practice-3:
+ * replay.mts, replay-output.txt). This file itself, replayed on the reader's
+ * saved answers (claude-haiku-5-5, the picture alone) to recorded Kick
+ * streams, call by call in the order they opened, each with only the reads it
+ * would have had live:
  *   GTA 6, "will he die in the next 15 minutes?" (1,096 moments, 6.4 % yes;
  *     the reader took a side on 1,070): the reader alone right 91.2 % (Brier
- *     0.136), what oddie says 93.2 % (0.079); it turned the reader's side 25
- *     times, rightly 23.
- *   Valorant, "will we win this round?" (398 rounds, 50.5 % yes; a side on
- *     390): 57.9 % both ways, the learned guess never used. With the last
- *     result to learn from, the learned guess alone would have been right on
- *     59.7 %, and 4 to 5 points over the reader in the second half of the
- *     rounds, but on 390 rounds across 7 streamers that is not more than luck,
- *     and the guard keeps the reader's call. It needs more rounds than these:
- *     every round played with a call adds one.
+ *     0.136), what oddie says 93.3 % (0.076); it turned the reader's side 26
+ *     times, rightly 24.
+ *   CS2, "will we win this round?" (479 rounds from 12 players' own screens,
+ *     54.7 % won; a side on 469): the reader alone right 46.9 %. Where the
+ *     learned guess was used (166 rounds, once it had proven itself), the
+ *     reader was right on 48.2 % and what oddie said on 63.9 % (Brier 0.259
+ *     to 0.240).
+ *   Valorant, "will we win this round?" (398 rounds, then 1,354 new ones from
+ *     15 channels): the reader alone 57.9 %, then 52.8 %, and the learned guess
+ *     never used: the next round is close to a coin flip, and the guard keeps
+ *     the reader's call.
  * The first replay held the guard to "better on the latest calls" alone: it
  * let the learned guess in on 30 Valorant rounds and turned 2, both wrongly.
- * Hence GUARD_SURE.
+ * Hence GUARD_SURE. GUARD_CALLS was chosen on the first sets alone (60, 120,
+ * 200, 400: 400 best on GTA, Brier 0.076 against 0.079) and then held on the
+ * two new ones: with 60 the learned guess came in on 14 new Valorant rounds
+ * and did worse there; with 400 it stayed out of Valorant and, in CS2, came
+ * in on 166 rounds where 60 let it in on 58. The last result as a reason was
+ * tried on the new sets themselves: nothing changed in GTA or Valorant, and in
+ * CS2 what oddie said where the learned guess was used went from 59.0 % (the
+ * count alone) to 63.9 %.
  */
 import type { Platform, Side } from "./calls.js";
 import { recordWhy, sameQuestion, type OddieRecord, type PastCall } from "./oddieRecord.js";
@@ -58,7 +70,7 @@ import { recordWhy, sameQuestion, type OddieRecord, type PastCall } from "./oddi
 /** It learns from the latest this many calls of the game and question with the reader's chance kept. */
 export const LEARN_ROWS = 400;
 /** The guard: how the two guesses did on the latest this many calls, and from how many it is believed. */
-export const GUARD_CALLS = 60;
+export const GUARD_CALLS = 400;
 export const GUARD_MIN = 20;
 /** ...and only where it was better by more than this many standard errors of the gain: by more than luck. */
 export const GUARD_SURE = 2;
@@ -89,18 +101,25 @@ type At = { id: string; platform: Platform; channelId: string; openedAt: number 
  *  was within LAST_WITHIN_MS: 1 yes, -1 no, 0 none. */
 export function features(read: number, at: At, pool: PastCall[]): number[] {
   let yg = 0, ng = 0, yc = 0, nc = 0;
-  let last: PastCall | null = null;
   for (const p of pool) {
     if (p.id === at.id || p.settledAt > at.openedAt) continue;
     yg += yes(p); ng++;
-    if (p.platform === at.platform && p.channelId === at.channelId) {
-      yc += yes(p); nc++;
-      if (at.openedAt - p.settledAt <= LAST_WITHIN_MS && (!last || bySettled(p, last) > 0)) last = p;
-    }
+    if (p.platform === at.platform && p.channelId === at.channelId) { yc += yes(p); nc++; }
   }
   const game = (yg + 1) / (ng + 2);
   const channel = (yc + 2 * game) / (nc + 2);
+  const last = lastResult(at, pool);
   return [1, logit(read), logit(channel), logit(game), last ? (yes(last) ? 1 : -1) : 0];
+}
+
+/** The channel's newest call of the question settled no longer than LAST_WITHIN_MS before this one opened, or null. */
+function lastResult(at: At, pool: PastCall[]): PastCall | null {
+  let last: PastCall | null = null;
+  for (const p of pool) {
+    if (p.id === at.id || p.settledAt > at.openedAt || p.platform !== at.platform || p.channelId !== at.channelId) continue;
+    if (at.openedAt - p.settledAt <= LAST_WITHIN_MS && (!last || bySettled(p, last) > 0)) last = p;
+  }
+  return last;
 }
 
 /** a·x = b for a small square system (Gaussian elimination, largest pivot first). */
@@ -166,6 +185,8 @@ export interface Learned {
   rows: number;
   /** How the two guesses did on the latest calls (Brier: mean squared gap to what happened, lower is better). */
   guard: { calls: number; reader: number; learned: number };
+  /** How the channel's previous call of the question just came out (within LAST_WITHIN_MS), or null. */
+  last: Side | null;
 }
 
 /**
@@ -190,16 +211,22 @@ export function learnFor(call: At & { question: string }, names: Array<string | 
   const mean = gain.reduce((s, d) => s + d, 0) / Math.max(1, n);
   const spread = Math.sqrt(gain.reduce((s, d) => s + (d - mean) ** 2, 0) / Math.max(1, n - 1));
   const use = n >= GUARD_MIN && mean > 0 && mean > (GUARD_SURE * spread) / Math.sqrt(n);
-  return { chance, use, rows: taught.length, guard };
+  const last = lastResult(call, pool);
+  return { chance, use, rows: taught.length, guard, last: last ? last.outcome : null };
 }
 
 export interface Decided { pick: Side; sure: number; why: string; turned: boolean }
 
+/** What chat hears when the channel's last result is what backs a turn. */
+export const LAST_WHY: Record<Side, string> = { yes: "happened last time", no: "didn't happen last time" };
+
 /**
  * What oddie says: the reader's call, or where what it learned has proven
- * itself, the learned chance; and where that turns the reader's side, the
- * count that turned it as the reason. A turn no count chat could hear backs
- * is not made.
+ * itself, the learned chance; and where that turns the reader's side, what
+ * backs the turn as the reason: the count (oddieRecord.ts recordWhy), or
+ * else the channel's last result where it went the new way ("didn't happen
+ * last time": in CS2 a team that lost the round before won the next 39 % of
+ * the time). A turn nothing chat could hear backs is not made.
  */
 export function oddieDecides(reader: { pick: Side; sure: number; why: string }, learned: Learned | null, record: OddieRecord | null): Decided {
   const own: Decided = { pick: reader.pick, sure: reader.sure, why: reader.why, turned: false };
@@ -208,6 +235,6 @@ export function oddieDecides(reader: { pick: Side; sure: number; why: string }, 
   const pick: Side = c > 0.5 ? "yes" : c < 0.5 ? "no" : reader.pick;
   const sure = Math.max(c, 1 - c);
   if (pick === reader.pick) return { ...own, sure };
-  const count = recordWhy(record, pick);
-  return count ? { pick, sure, why: count, turned: true } : own;
+  const why = recordWhy(record, pick) || (learned.last === pick ? LAST_WHY[pick] : "");
+  return why ? { pick, sure, why, turned: true } : own;
 }
