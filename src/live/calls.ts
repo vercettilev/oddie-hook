@@ -84,6 +84,7 @@ import { faceitConfigured, type GameSource } from "../games/faceit.js";
 import type { FrameSource } from "../games/frames.js";
 import { deathWindowOf, type ScreenSource } from "../games/screen.js";
 import { reportOpened, reportSettled } from "./openedMail.js";
+import type { PastCall } from "./oddieRecord.js";
 
 export type Platform = "kick" | "twitch" | "youtube" | "x";
 export type Side = "yes" | "no";
@@ -286,8 +287,12 @@ export interface LiveCall {
   oddie?: OddieCall | null;
 }
 
-/** Oddie's own call on a question: its side, and the few words of the picture it went by. */
+/** Oddie's own call on a question: its side, and the few words of what it went by. */
 export interface OddieCall { pick: Side; why: string }
+/** What is kept beside it, for the calls after it (src/live/oddieRecord.ts): how sure the
+ *  reader said it was, its own words in full, the model that made it, the stream's
+ *  category then, and the record it was handed, as text. Nothing here is said in chat. */
+export interface OddieMore { sure?: number | null; full?: string | null; model?: string | null; game?: string | null; record?: string | null }
 
 export interface Tally { yes: number; no: number }
 
@@ -542,7 +547,13 @@ export interface LiveStore {
   /** Keeps oddie's own call on a call still taking answers, once: true only
    *  for the call that was kept, so it is said in chat once and never
    *  replaced. Absent: oddie makes no call of its own. */
-  keepOddie?(callId: string, pick: Side, why: string): Promise<boolean>;
+  keepOddie?(callId: string, pick: Side, why: string, more?: OddieMore): Promise<boolean>;
+  /** Keeps the picture oddie made its own call on, once. Absent: not kept. */
+  saveOddieFrame?(callId: string, jpeg: Buffer): Promise<void>;
+  /** Calls with their result, newest first: oddie's record is read from them as a
+   *  call opens. `channel`: that channel's only. `ownOnly`: only calls oddie made
+   *  a call of its own on. Absent: its call is made from the picture alone. */
+  settledCalls?(q: { limit: number; channel?: { platform: Platform; channelId: string }; ownOnly?: boolean }): Promise<PastCall[]>;
   /** The channel as its streamer is called, for a result about them (LIVE_COPY.settled). Absent: never named. */
   channelName?(platform: Platform, channelId: string): Promise<string | null>;
   /** When the channel's latest results came in, newest first: where this stream's run of them starts. */
@@ -653,7 +664,7 @@ const VIEWER_PLATFORMS: ReadonlySet<Platform> = new Set<Platform>(["twitch", "ki
 export const viewerCallOf = (c: { platform: Platform; question: string }): ViewerCall | null =>
   (VIEWER_PLATFORMS.has(c.platform) ? parseViewerCall(c.question) : null);
 /** A moment only the stream shows: settled off the stream or by a mod, not by a price, a match or a viewer count. */
-export const isRoomCall = (c: LiveCall): boolean => !c.matchId && !parsePriceCall(c.question) && !viewerCallOf(c);
+export const isRoomCall = (c: Pick<LiveCall, "platform" | "question" | "matchId">): boolean => !c.matchId && !parsePriceCall(c.question) && !viewerCallOf(c);
 /** Price calls oddie settles itself, from their lock on. Kept in memory: after
  *  a restart the clock gives each locked price call its wait back. */
 const priceWaits = new Map<string, PriceWait>();
@@ -1484,8 +1495,8 @@ export async function settleWindowOut(call: LiveCall, minutes: number, deps: Liv
  * then on, so a result that comes in the same pass says it too. False when
  * it was not kept, and then nothing is said.
  */
-export async function oddieCalled(call: LiveCall, pick: Side, why: string, deps: LiveDeps): Promise<boolean> {
-  if (!deps.store.keepOddie || !(await deps.store.keepOddie(call.id, pick, why))) return false;
+export async function oddieCalled(call: LiveCall, pick: Side, why: string, deps: LiveDeps, more?: OddieMore): Promise<boolean> {
+  if (!deps.store.keepOddie || !(await deps.store.keepOddie(call.id, pick, why, more))) return false;
   call.oddie = { pick, why };
   await sayQuiet(deps, call, LIVE_COPY.oddieCall(pick, why));
   deps.log("oddie's own call", { platform: call.platform, channel: call.channelId, id: call.id, pick, why });
