@@ -12,7 +12,7 @@ import type { AddressInfo } from "node:net";
 import bs58 from "bs58";
 import express from "express";
 import {
-  parseCommand, handleChat, lockDue, remindOpen, sayVotes, pointsFor, pointsAt, earlyShare, LIVE_COPY, SPLIT_GAP_MS, PICK_HELP_GAP_MS, REMIND_GAP_MS, SETTLE_HINT_AFTER_MS,
+  parseCommand, handleChat, lockDue, remindOpen, sayVotes, pointsFor, pointsAt, earlyShare, LIVE_COPY, SPLIT_GAP_MS, PICK_HELP_GAP_MS, REMIND_GAP_MS, SETTLE_HINT_AFTER_MS, COIN_KEPT_MS,
   EARLY_HALF_LIFE_MS, CALL_OPEN_MAX_MS, STREAM_POLL_MS, CALL_FORGET_MS, _resetLive, _forgetWaits, settleOnScreen, type ChatMessage, type LiveDeps,
   chatVoted, chatVotedOf, aboutStreamer, callPageUrl, CHAT_VOTE_MIN,
 } from "../src/live/calls.js";
@@ -1544,6 +1544,117 @@ console.log("\na call that comes back after every result: !call repeat (Lev, 4 N
   await handleChat(r.line("owner", "!call yes", true), r.deps);
   check("a result after the stream went dark opens no round, and ends the repeat",
     (await liveStore.unsettled("kick", "100")).length === 0 && (await liveStore.repeat?.("kick", "100")) === null);
+}
+
+console.log("\na price question that names no coin takes the coin of the channel's last call (Bee Empire, 29 Nov)");
+{
+  // The night it comes from. The stream's last call was BTC's hour; then, at 18:43 UTC, his own
+  // "will current 30min candle close Green?". It opened as a moment for the mods, the candle closed
+  // with nothing said, and he canceled it nineteen minutes later with two of the room's answers on it.
+  const Q = "will current 30min candle close Green?";
+  const NAMED = `BTC: ${Q}`;
+  const asked: Array<{ asset: string; size: string; openAt: number }> = [];
+  const candles = (r: ReturnType<typeof room>, open: number, close: number) => {
+    r.deps.prices = { venue: "Binance",
+      async candle(asset, size, openAt) { asked.push({ asset, size, openAt }); return { open, close }; },
+      async priceAt() { return null; }, async extremes() { return null; } };
+  };
+  const at = (r: ReturnType<typeof room>, iso: string) => r.tick(Date.parse(iso) - r.deps.now());
+  const said = (r: ReturnType<typeof room>) => r.said.map((x) => x.text).join(" | ");
+
+  const r = room();
+  candles(r, 58728.63, 58644.56);
+  at(r, "2026-11-29T08:41:00Z");
+  await handleChat(r.line("lev", "!call will BTC close the next hour green?", true), r.deps);
+  at(r, "2026-11-29T10:00:05Z"); await lockDue(r.deps);
+  check("(the stream's earlier call, BTC's hour, has its result)", (await liveStore.unsettled("kick", "100")).length === 0, said(r));
+  at(r, "2026-11-29T18:43:10Z");
+  const before = r.said.length;
+  asked.length = 0;
+  candles(r, 58701.0, 58650.5);
+  check("his question opens", (await handleChat(r.line("bee", `!call ${Q}`, true), r.deps)) === "opened");
+  const open = await liveStore.current("kick", "100");
+  check("...as the question he typed with the coin in front, which every later line and the result carry", open?.question === NAMED, open?.question);
+  check("...the opening line says whose coin it is and which candle settles it",
+    r.said[before]?.text.startsWith(`call: "${NAMED}" ${LIVE_COPY.readAs("BTC")} Settles at 19:00 UTC, on the 18:30-19:00 candle. Type !yes or !no, locks in 3 min`), r.said[before]?.text);
+  check("...in words that say the coin was not his and where it came from", LIVE_COPY.readAs("BTC") === "No coin named, so it's BTC, like the last call here.");
+  await handleChat(r.line("a", "!yes"), r.deps);
+  await handleChat(r.line("b", "!no"), r.deps);
+  check("the same words again while it takes answers bring it back up: no second call",
+    (await handleChat(r.line("bee", `!call ${Q}`, true), r.deps)) === "again" && (await liveStore.unsettled("kick", "100")).length === 1);
+  r.tick(3 * 60_000 + 1_000); await lockDue(r.deps);
+  check("...nothing is read before the candle closes", asked.length === 0, JSON.stringify(asked));
+  at(r, "2026-11-29T19:00:05Z"); await lockDue(r.deps);
+  const last = r.said[r.said.length - 1]?.text ?? "";
+  check("the candle closes and oddie settles it from BTC's 30m candle, with nobody typing a result",
+    /^BTC 30m candle opened 58,701, closed 58,650\.5 on Binance\. Result: NO on "BTC: will current 30min candle close Green\?"/.test(last)
+    && asked.length === 1 && asked[0].asset === "BTC" && asked[0].size === "30m" && asked[0].openAt === Date.parse("2026-11-29T18:30:00Z"), `${last} ${JSON.stringify(asked)}`);
+  check("...the room's two answers are scored, not thrown away with a canceled call", /Called it: @b\b/.test(last) && (await liveStore.unsettled("kick", "100")).length === 0, last);
+
+  // The next round of a repeat is the named question again, a price call again.
+  at(r, "2026-11-29T19:07:39Z");
+  await handleChat(r.line("bee", "!call repeat will the next 5m candle close green?", true), r.deps);
+  at(r, "2026-11-29T19:15:05Z"); await lockDue(r.deps);
+  check("a repeat keeps the coin: its second round opens as the named question and says its candle",
+    r.said.some((x) => x.text.startsWith(`round 2: "BTC: will the next 5m candle close green?" Settles at 19:25 UTC, on the 19:20-19:25 candle.`)), said(r));
+}
+{
+  const Q = "will current 30min candle close Green?";
+  const opensAs = async (r: ReturnType<typeof room>, q = Q) => {
+    const n = r.said.length;
+    const out = await handleChat(r.line("bee", `!call ${q}`, true), r.deps);
+    return { out, question: (await liveStore.current("kick", "100"))?.question ?? null, line: r.said[n]?.text ?? "" };
+  };
+  const none = { venue: "Binance", async candle() { return null; }, async priceAt() { return null; }, async extremes() { return null; } };
+
+  let r = room(); r.deps.prices = none;
+  let o = await opensAs(r);
+  check("on a channel with no call before it, the question opens as he typed it and stays the channel's to settle",
+    o.out === "opened" && o.question === Q && !o.line.includes("Settles") && !o.line.includes("No coin named"), `${o.question} ${o.line}`);
+
+  r = room(); r.deps.prices = none;
+  await handleChat(r.line("bee", "!call will I win this round?", true), r.deps);
+  await handleChat(r.line("bee", "!call no", true), r.deps);
+  o = await opensAs(r);
+  check("...and after a call that was no price call: there is no coin to take", o.question === Q && !o.line.includes("Settles"), `${o.question} ${o.line}`);
+
+  r = room(); r.deps.prices = none;
+  await handleChat(r.line("bee", "!call will ETH close the next hour green?", true), r.deps);
+  await handleChat(r.line("bee", "!call cancel", true), r.deps);
+  o = await opensAs(r);
+  check("the coin is the last call's, whatever became of that call: ETH after an ETH call he canceled",
+    o.question === `ETH: ${Q}` && o.line.includes(LIVE_COPY.readAs("ETH")), `${o.question} ${o.line}`);
+
+  r = room(); r.deps.prices = none;
+  await handleChat(r.line("bee", "!call will BTC close the next hour green?", true), r.deps);
+  await handleChat(r.line("bee", "!call cancel", true), r.deps);
+  r.tick(COIN_KEPT_MS);
+  o = await opensAs(r);
+  check("a week on, the last call's coin still stands in", COIN_KEPT_MS === 7 * 24 * 60 * 60_000 && o.question === `BTC: ${Q}`, o.question ?? "");
+  await handleChat(r.line("bee", "!call cancel", true), r.deps);
+
+  r = room(); r.deps.prices = none;
+  await handleChat(r.line("bee", "!call will BTC close the next hour green?", true), r.deps);
+  await handleChat(r.line("bee", "!call cancel", true), r.deps);
+  r.tick(COIN_KEPT_MS + 1_000);
+  o = await opensAs(r);
+  check("...a second past that it does not: the stream may be on another chart by now", o.question === Q && !o.line.includes("Settles"), `${o.question} ${o.line}`);
+
+  r = room(); r.deps.prices = none;
+  await handleChat(r.line("bee", "!call will BTC close the next hour green?", true), r.deps);
+  await handleChat(r.line("bee", "!call cancel", true), r.deps);
+  o = await opensAs(r, "will SOL close the next 15m candle red?");
+  check("a question that names its own coin keeps it", o.question === "will SOL close the next 15m candle red?" && !o.line.includes("No coin named") && o.line.includes("Settles at"), `${o.question} ${o.line}`);
+  await handleChat(r.line("bee", "!call cancel", true), r.deps);
+  o = await opensAs(r, "will btc close the next 15m candle green?");
+  check("...the last call's coin too, as he typed it: nothing is put in front of a coin", o.question === "will btc close the next 15m candle green?" && !o.line.includes("No coin named"), `${o.question} ${o.line}`);
+  await handleChat(r.line("bee", "!call cancel", true), r.deps);
+  o = await opensAs(r, `5m ${Q}`);
+  check("a length of his own does not hide whose coin it is: the line still says it",
+    o.question === `BTC: ${Q}` && o.line.startsWith(`call: "BTC: ${Q}" ${LIVE_COPY.readAs("BTC")} Type !yes or !no, locks in 5 min`), `${o.question} ${o.line}`);
+  await handleChat(r.line("bee", "!call cancel", true), r.deps);
+  o = await opensAs(r, "will I clutch this one?");
+  check("...and a question no price answers is not touched, even right after a price call", o.question === "will I clutch this one?" && !o.line.includes("No coin named"), `${o.question} ${o.line}`);
 }
 
 console.log(failures ? `\n${failures} failure(s)\n` : "\nall live checks passed.\n");

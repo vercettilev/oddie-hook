@@ -3,7 +3,7 @@
  * and what the room hears from lock to result. In memory, no network.
  */
 import assert from "node:assert/strict";
-import { nextClock, outcomeFor, parsePriceCall, planFor, readPriceCall, settlesText, timeLabel, whenText, type PriceCall, type PriceSource } from "../src/live/priceCall.js";
+import { nextClock, outcomeFor, parsePriceCall, planFor, readPriceCall, settlesText, timeLabel, whenText, withCoin, type PriceCall, type PriceSource } from "../src/live/priceCall.js";
 import { PRICE_GIVE_UP_MS, STREAM_POLL_MS, handleChat, lockDue, _resetLive, type ChatMessage, type LiveDeps } from "../src/live/calls.js";
 import { liveStore, recentCalls, settledCall, _resetLiveStore } from "../src/store/live.js";
 
@@ -415,6 +415,24 @@ eq(lastResult(), `BTC was 81,900 at 14:00 UTC on Binance. Result: NO on "will BT
 // The reading is kept with the call: its card says it when nobody called it right.
 const kept = (await recentCalls("twitch", "1372956063", 1))[0];
 eq((await settledCall("twitch", "1372956063", kept.id))?.said, "BTC was 81,900 at 14:00 UTC on Binance.", "...and the reading is kept for the card");
+
+// A PRICE QUESTION THAT NAMES NO COIN (Bee Empire, 29 Nov) takes the one it is handed, in front of his own words.
+{
+  eq(parsePriceCall("will current 30min candle close Green?"), null, "Bee, 29 Nov: as he typed it, it names no coin and is no price call");
+  eq(withCoin("will current 30min candle close Green?", "BTC"), "BTC: will current 30min candle close Green?", "...with the coin in front it is his question, word for word");
+  eq(parsePriceCall("BTC: will current 30min candle close Green?"), { kind: "candle", asset: "BTC", size: "30m", which: "current", test: { kind: "green" } }, "...and that is the 30m candle's colour");
+  eq(withCoin("will the next 15m candle close red?", "ETH"), "ETH: will the next 15m candle close red?", "whichever coin it is handed");
+  eq(withCoin("  will we close the hour green?  ", "SOL"), "SOL: will we close the hour green?", "a candle said as the hour, trimmed");
+  eq(withCoin("will it be above 82k in 10 minutes?", "BTC"), "BTC: will it be above 82k in 10 minutes?", "a level at a time");
+  eq(withCoin("will it hit 83k this hour?", "HYPE"), "HYPE: will it hit 83k this hour?", "a coin that is read only when shouted");
+  eq(withCoin("will BTC close the 30m candle green?", "ETH"), null, "a question that names its coin keeps it");
+  eq(withCoin("will btc close the 30m candle green?", "BTC"), null, "...the same coin too: there is nothing to add");
+  eq(withCoin("will ETH close the 30m candle above BTC?", "SOL"), null, "two coins are not oddie's to choose between");
+  eq(withCoin("will I win this round?", "BTC"), null, "a question no price answers stays the channel's");
+  eq(withCoin("will the candle close green?", "BTC"), null, "a candle with no size is still nobody's");
+  eq(withCoin("won't the 30m candle close green?", "BTC"), null, "a turned-around question is still left alone");
+  eq(withCoin("", "BTC"), null, "nothing is nothing");
+}
 
 console.log(`test-price-call: ${checks} checks passed`);
 

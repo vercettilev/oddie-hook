@@ -78,7 +78,7 @@
  * votes only (deps.votesOnly).
  */
 
-import { binancePrices, holdAtOpen, parsePriceCall, planFor, readPriceCall, readsOnTheWay, settlesText, timeLabel, touchAtOpen, whenText, PRICE_SETTLE_LAG_MS, type PriceCall, type PricePlan, type PriceSource } from "./priceCall.js";
+import { binancePrices, holdAtOpen, parsePriceCall, planFor, readPriceCall, readsOnTheWay, settlesText, timeLabel, touchAtOpen, whenText, withCoin, PRICE_SETTLE_LAG_MS, type PriceCall, type PricePlan, type PriceSource } from "./priceCall.js";
 import { parseViewerCall, viewerDeadline, viewerMet, viewerWhenText, viewersShort, viewersText, type ViewerCall } from "./viewerCall.js";
 import { faceitConfigured, type GameSource } from "../games/faceit.js";
 import type { FrameSource } from "../games/frames.js";
@@ -150,6 +150,9 @@ export const REMIND_GAP_MS = 15 * 60_000;
 /** A price call with no length takes answers this long, never past the moment its answer is known.
  *  A viewer-count call too (src/live/viewerCall.ts). */
 export const PRICE_CALL_LOCK_MS = 3 * 60_000;
+/** A price question that names no coin takes the coin of the channel's last call, when that call
+ *  is no older than this. A stream that asked about BTC a month ago may be on another chart today. */
+export const COIN_KEPT_MS = 7 * 24 * 60 * 60_000;
 /** How often a viewer-count call's stream is asked for its count. */
 export const VIEWER_POLL_MS = 30_000;
 /** A count nobody could read for this long: the call goes back to the mods. */
@@ -369,6 +372,8 @@ export const LIVE_COPY = {
    *  as a match's own call does (src/live/gameCalls.ts). */
   opened: (q: string, minutes: number | null, url: string, note = "") =>
     `call: "${q}" ${note ? `${note} ` : ""}Type !yes or !no${minutes === null ? ", earlier calls score more" : `, locks in ${minutes} min`}${url ? `. Standings: ${url}` : ""}`,
+  /** A price question that named no coin, as it opens: whose coin it was given. */
+  readAs: (asset: string) => `No coin named, so it's ${asset}, like the last call here.`,
   noResult: (q: string) => `No result came in for "${short(q)}" before the stream ended, so it's canceled. No points.`,
   /** The answers since the last such line, by name, and where the room stands. */
   split: (t: Tally, yesBy: string[], noBy: string[], msLeft: number | null) => {
@@ -1279,6 +1284,19 @@ export async function handleChat(msg: ChatMessage, deps: LiveDeps): Promise<stri
   }
 
   if (cmd.kind === "open") {
+    /* A PRICE QUESTION WITH NO COIN is read with the coin of the channel's last
+       call, when that was a price call no older than COIN_KEPT_MS (withCoin in
+       src/live/priceCall.ts has the night it comes from). The coin goes into the
+       question itself, so every line, the pin and the result name it, and the
+       opening line says where it came from. With no such call before it, the
+       question opens as it always did: the channel's to settle. */
+    let coin: string | null = null;
+    if (withCoin(cmd.question, "BTC") !== null) {
+      const last = (await deps.store.lastCall?.(msg.platform, msg.channelId).catch(() => null)) ?? null;
+      const asset = last && now - last.openedAt <= COIN_KEPT_MS ? parsePriceCall(last.question)?.asset ?? null : null;
+      const named = asset ? withCoin(cmd.question, asset) : null;
+      if (asset && named) { coin = asset; cmd = { ...cmd, question: named }; }
+    }
     const running = await deps.store.current(msg.platform, msg.channelId);
     // The same question while it still takes answers is the streamer bringing it
     // back up, not a second vote. Live on 8 Oct the same candle question twice in
@@ -1351,14 +1369,16 @@ export async function handleChat(msg: ChatMessage, deps: LiveDeps): Promise<stri
     // Read from the open on: the count can get there while the room still answers.
     if (vc) watchViewers(opened, vc, now, atOpen ?? { live: false, count: null });
     // A price call says when it settles as it opens, a viewer-count call how many are watching.
-    const note = pc ? settlesText(pc, planFor(pc, opened.openedAt)) : watching === null ? "" : LIVE_COPY.viewersNow(watching);
+    const settles = pc ? settlesText(pc, planFor(pc, opened.openedAt)) : watching === null ? "" : LIVE_COPY.viewersNow(watching);
+    // The coin a question was given is said whether or not the line also says when it settles.
+    const note = [coin ? LIVE_COPY.readAs(coin) : "", settles].filter(Boolean).join(" ");
     const id = await sayQuiet(deps, msg, LIVE_COPY.opened(opened.question, minutes, await deps.standingsUrl(msg.platform, msg.channelId), note));
     await pinQuiet(deps, msg, id);
     const panel = await deps.predictionOpen?.(opened, minutes).catch(() => null);
     if (panel === "too-long") await sayQuiet(deps, msg, LIVE_COPY.predictionLong, msg.messageId);
     if (repeat) await sayQuiet(deps, msg, LIVE_COPY.repeatOn);
     await sayLastWeek(deps, msg, now);
-    deps.log("live call opened", { platform: msg.platform, channel: msg.channelId, id: opened.id, minutes, price: pc?.kind ?? null, viewers: vc?.target ?? null, repeat });
+    deps.log("live call opened", { platform: msg.platform, channel: msg.channelId, id: opened.id, minutes, price: pc?.kind ?? null, viewers: vc?.target ?? null, repeat, ...(coin ? { coin } : {}) });
     // The operator's mail (src/live/openedMail.ts): a person opened this one.
     reportOpened({ kind: "call", platform: msg.platform, channelId: msg.channelId, question: opened.question, by: msg.senderName });
     return "opened";

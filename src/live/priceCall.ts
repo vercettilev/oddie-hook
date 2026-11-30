@@ -121,7 +121,8 @@ function sizeFrom(text: string): CandleSize | null {
   return sizes.size === 1 ? [...sizes][0] : null;
 }
 
-function assetFrom(raw: string): string | null {
+/** Every coin a question names. */
+function coinsIn(raw: string): Set<string> {
   const found = new Set<string>();
   for (const m of raw.matchAll(/(\$?)\b([A-Za-z]{2,9})\b/g)) {
     const word = m[2].toLowerCase();
@@ -129,6 +130,11 @@ function assetFrom(raw: string): string | null {
     const coin = COINS[word] ?? (shouted ? SHOUTED_ONLY[word] : undefined);
     if (coin) found.add(coin);
   }
+  return found;
+}
+
+function assetFrom(raw: string): string | null {
+  const found = coinsIn(raw);
   return found.size === 1 ? [...found][0] : null;
 }
 
@@ -343,6 +349,27 @@ export function parsePriceCall(question: string): PriceCall | null {
   if (ATH.test(text)) return athCall(text, asset);
   if (touchFrom(text)) return touchCall(text, asset);
   return candleCall(text, asset) ?? atCall(text, asset);
+}
+
+/**
+ * A PRICE QUESTION THAT NAMES NO COIN (Bee Empire, 29 Nov: "will current 30min
+ * candle close Green?", on a stream where every price call before it had been
+ * BTC). It opened as a moment for the mods, the candle closed with nothing
+ * said, and nineteen minutes later he canceled it with the room's answers on
+ * it. With the coin of the channel's last call put in front it is the question
+ * he asked, and the coin is in the words the room reads ("BTC: will current
+ * 30min candle close Green?"), so a wrong coin is seen as the call opens, not
+ * at its result.
+ *
+ * Returns the question with `asset` in front, or null: when the question names
+ * a coin itself (one, or two that are not oddie's to choose between), or is no
+ * price question even with one. Whose coin to offer is the caller's to decide.
+ */
+export function withCoin(question: string, asset: string): string | null {
+  const raw = String(question ?? "").trim();
+  if (!raw || coinsIn(raw).size) return null;
+  const named = `${asset}: ${raw}`;
+  return parsePriceCall(named)?.asset === asset ? named : null;
 }
 
 /* ---------------------------------------------------------------- time -- */
