@@ -3,31 +3,27 @@
  * veri toplar ve gitgide daha accurate tahminlerde bulunur ... iddianın
  * tamamını gerçekleştirelim en iyi şekilde").
  *
- * Until now oddie's own call (src/games/screen.ts pickScreen) was made from
- * one picture and nothing else. Its side and the result were kept on the call
- * and never read again: the twentieth call on a channel started from nothing,
- * as the first had. This file is the reading. Every call oddie has settled is
- * a result, and the next call is handed the ones that speak to it:
+ * Until 29 Nov oddie's own call (src/games/screen.ts pickScreen) was made
+ * from one picture and nothing else. Its side and the result were kept on the
+ * call and never read again: the twentieth call on a channel started from
+ * nothing, as the first had. This file is the reading. Every call oddie has
+ * settled is a result, and the next call reads the ones that ask its
+ * question (sameQuestion):
  *
- *   - the same question on this channel, the last few times, in order, with
- *     how oddie's own call did on them;
- *   - the same question on other channels streaming the same game, counted;
- *   - the channel's other calls lately, each with how it came out.
+ *   - the same question on this channel, in order, with oddie's own call on
+ *     each;
+ *   - the same question on other channels streaming the same game.
  *
- * WHY THESE THREE. How a question came out the last ten times on the same
+ * WHY THESE TWO. How a question came out the last ten times on the same
  * stream is what a regular in chat goes by ("he died in four of the last
  * five"), and no single picture shows it. Other channels on the same game say
  * how the question tends to go before this channel has a history of its own.
- * The channel's other results are the stream's form: the reader weighs how
- * near each is to the question itself.
  *
  * THE SAME QUESTION is the same words once the streamer is taken out of them
  * (questionKey): "will I die in the next 15 minutes?" from the streamer and
  * "will Nova die in the next 15 minutes?" from a mod are one question, on
  * Nova's channel and on anybody's. Numbers stay: fifteen minutes is not
- * thirty. Nothing looser than that is called the same here. A question worded
- * another way is in the channel's other calls, quoted, for the reader to
- * judge.
+ * thirty. Nothing looser than that is called the same here.
  *
  * ONLY WHAT WAS SETTLED BEFORE THE CALL OPENED, and only room calls: a price,
  * a viewer count and a match oddie opened are answered off the stream, and
@@ -35,17 +31,19 @@
  * is not the same question where both games are known.
  *
  * WHAT CHAT MAY HEAR OF IT (recordWhy). Oddie's line says what it went by.
- * Where the reader says the record decided its side, and the record has
- * enough results that agree with that side, the line says the count instead
- * of the picture: "oddie says YES: happened 4 of the last 5 times". The count
- * is made here, from the results, never written by the model.
+ * Where what oddie learned turns the reader's side (src/live/oddieLearn.ts),
+ * and the record has enough results that agree with the new side, the line
+ * says the count instead of the picture: "oddie says YES: happened 4 of the
+ * last 5 times". The count is made here, from the results, never written by
+ * the model.
  *
- * NOT MEASURED YET. Whether the record makes oddie's call right more often is
- * not known: when this was written oddie had made one call of its own on a
- * live stream. What each call was handed is kept with it (the picture, how
- * sure the reader was, its model, the record as text), so the same moments
- * can be asked again with and without it. ODDIE_RECORD=off on Railway hands
- * the reader the picture alone, as before; everything is still kept.
+ * MEASURED (30 Nov, recorded streams, ~/oddie-outreach/2026-11-30-practice*).
+ * Handed to the reader beside the picture, the record helped where results
+ * lean one way and hurt where they do not (src/games/screen.ts pickPrompt),
+ * so the reader is no longer handed it. It is read by the learning layer
+ * instead, which uses it only where it has proven the better guess, and it
+ * gives chat its count. ODDIE_RECORD=off on Railway turns both off: oddie
+ * says what the reader saw. Everything is still kept with each call.
  */
 import { deathWindowOf } from "../games/screen.js";
 import { isRoomCall, type Platform, type Side } from "./calls.js";
@@ -64,13 +62,18 @@ export interface PastCall {
   settledAt: number;
   /** A match oddie opened itself: no part of the record. */
   matchId: string | null;
-  /** Oddie's own call on it, how sure the reader said it was, the stream's category then, and the model that made it. */
+  /** Oddie's own call on it, how sure oddie was of it, the stream's category then, and the model that read the picture. */
   oddie: Side | null;
   sure: number | null;
   game: string | null;
   model: string | null;
-  /** Whether oddie's call was handed a record: the two kinds are scored apart. */
+  /** Whether the reader was handed a record with the picture (29-30 Nov only): the two kinds are scored apart. */
   hadRecord: boolean;
+  /** The reader's own chance that the answer is yes, from the picture alone, and what the
+   *  learning layer made of it (src/live/oddieLearn.ts), whichever oddie said. Null on calls
+   *  made before either was kept, and the learned one where the layer was off. */
+  read: number | null;
+  learned: number | null;
   /** The room's answers. */
   yes: number;
   no: number;
@@ -81,17 +84,12 @@ export interface OddieRecord {
   here: Array<{ outcome: Side; oddie: Side | null }>;
   /** The same question on other channels streaming the same game, or null where there is none. */
   elsewhere: { yes: number; no: number } | null;
-  /** The channel's other calls lately, newest first. */
-  lately: Array<{ question: string; outcome: Side; daysAgo: number }>;
 }
 
 /** The same question on this channel: its last this many results. */
 export const RECORD_HERE_MAX = 10;
 /** ...and on other channels, the latest this many. */
 export const RECORD_ELSEWHERE_MAX = 50;
-/** The channel's other calls: this many, no older than RECORD_LATELY_DAYS. */
-export const RECORD_LATELY_MAX = 5;
-export const RECORD_LATELY_DAYS = 30;
 /** Chat hears a count only from this many results on the channel... */
 export const RECORD_SAY_MIN = 3;
 /** ...or this many on other channels. */
@@ -103,8 +101,7 @@ export const RECORD_SAY_ELSEWHERE_MIN = 5;
 export const RECORD_READS_HERE = 200;
 export const RECORD_READS_ELSEWHERE = 400;
 
-const DAY_MS = 24 * 60 * 60_000;
-const fold = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const fold =(s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 /** Words that are in many names and name nobody. */
 const NOT_A_NAME = /^(?:the|who|will|can|this|that|chat|and|for|not|win|die|get|out|one|all)$/;
 
@@ -133,68 +130,58 @@ export function questionKey(question: string, names: Array<string | null | undef
   return words.filter((w, i) => w !== "@" || words[i - 1] !== "@").join(" ");
 }
 
-const sameGame = (a: string | null, b: string | null) => a !== null && b !== null && a.trim().toLowerCase() === b.trim().toLowerCase();
+export const sameGame = (a: string | null, b: string | null) => a !== null && b !== null && a.trim().toLowerCase() === b.trim().toLowerCase();
+
+type OpenCall = { id: string; platform: Platform; channelId: string; question: string; openedAt: number };
+const oldestFirst = (a: PastCall, b: PastCall) => a.settledAt - b.settledAt || Number(a.id) - Number(b.id);
+
+/** Room calls settled before this one opened, each once: the two reads overlap on the channel's own calls. */
+function settledBefore(call: OpenCall, past: PastCall[]): PastCall[] {
+  const seen = new Set<string>();
+  return past.filter((p) => p.id !== call.id && p.settledAt <= call.openedAt && isRoomCall(p) && !seen.has(p.id) && Boolean(seen.add(p.id)));
+}
+
+/**
+ * The calls that asked this call's question, settled before it opened, oldest
+ * first: on this channel (the same words about another game are another
+ * question, where both games are known), and where the game is known, on
+ * other channels streaming it. Null when the question has no words to match.
+ * What the record counts (recordFor) and what oddie learns from
+ * (src/live/oddieLearn.ts).
+ */
+export function sameQuestion(call: OpenCall, names: Array<string | null | undefined>, game: string | null, past: PastCall[]): { here: PastCall[]; others: PastCall[] } | null {
+  const key = questionKey(call.question, names);
+  if (!key) return null;
+  const before = settledBefore(call, past);
+  const mine = (p: PastCall) => p.platform === call.platform && p.channelId === call.channelId;
+  const here = before
+    .filter((p) => mine(p) && questionKey(p.question, names) === key && (game === null || p.game === null || sameGame(p.game, game)))
+    .sort(oldestFirst);
+  const others = game === null ? [] : before
+    .filter((p) => !mine(p) && sameGame(p.game, game) && questionKey(p.question, [p.name, p.slug]) === key)
+    .sort(oldestFirst);
+  return { here, others };
+}
 
 /**
  * What the record says to a call that just opened, or null when it says
  * nothing. `names`: the channel's name and handle. `game`: the stream's
  * category, where the platform names one. `past`: settled calls, in any order.
  */
-export function recordFor(call: { id: string; platform: Platform; channelId: string; question: string; openedAt: number },
-  names: Array<string | null | undefined>, game: string | null, past: PastCall[]): OddieRecord | null {
-  const key = questionKey(call.question, names);
-  if (!key) return null;
-  // The two reads overlap on the channel's own calls: each call counts once.
-  const seen = new Set<string>();
-  const before = past.filter((p) => p.id !== call.id && p.settledAt <= call.openedAt && isRoomCall(p) && !seen.has(p.id) && Boolean(seen.add(p.id)));
-  const mine = before.filter((p) => p.platform === call.platform && p.channelId === call.channelId);
-  const oldestFirst = (a: PastCall, b: PastCall) => a.settledAt - b.settledAt || Number(a.id) - Number(b.id);
-  const here = mine
-    // The same words about another game are another question, where both games are known.
-    .filter((p) => questionKey(p.question, names) === key && (game === null || p.game === null || sameGame(p.game, game)))
-    .sort(oldestFirst).slice(-RECORD_HERE_MAX)
-    .map((p) => ({ outcome: p.outcome, oddie: p.oddie }));
-  const others = game === null ? [] : before
-    .filter((p) => !(p.platform === call.platform && p.channelId === call.channelId) && sameGame(p.game, game)
-      && questionKey(p.question, [p.name, p.slug]) === key)
-    .sort(oldestFirst).slice(-RECORD_ELSEWHERE_MAX);
+export function recordFor(call: OpenCall, names: Array<string | null | undefined>, game: string | null, past: PastCall[]): OddieRecord | null {
+  const same = sameQuestion(call, names, game, past);
+  if (!same) return null;
+  const here = same.here.slice(-RECORD_HERE_MAX).map((p) => ({ outcome: p.outcome, oddie: p.oddie }));
+  const others = same.others.slice(-RECORD_ELSEWHERE_MAX);
   const elsewhere = others.length ? { yes: others.filter((p) => p.outcome === "yes").length, no: others.filter((p) => p.outcome === "no").length } : null;
-  const lately = mine
-    .filter((p) => questionKey(p.question, names) !== key && call.openedAt - p.settledAt <= RECORD_LATELY_DAYS * DAY_MS)
-    .sort((a, b) => oldestFirst(b, a)).slice(0, RECORD_LATELY_MAX)
-    .map((p) => ({ question: p.question, outcome: p.outcome, daysAgo: Math.floor((call.openedAt - p.settledAt) / DAY_MS) }));
-  return here.length || elsewhere || lately.length ? { here, elsewhere, lately } : null;
-}
-
-const quoted = (q: string) => JSON.stringify(q.replace(/\s+/g, " ").trim().slice(0, 90));
-const ago = (days: number) => (days <= 0 ? "today" : days === 1 ? "1 day ago" : `${days} days ago`);
-
-/** The record as the reader is handed it (src/games/screen.ts pickPrompt): one line a kind, in plain words. */
-export function recordText(r: OddieRecord, game: string | null): string {
-  const lines: string[] = [];
-  if (r.here.length) {
-    const n = r.here.length;
-    const made = r.here.filter((x) => x.oddie !== null);
-    const right = made.filter((x) => x.oddie === x.outcome).length;
-    const own = made.length ? ` Your own call was right on ${right} of ${made.length}.` : "";
-    lines.push(n === 1
-      ? `- This same question on this channel, asked once before: ${r.here[0].outcome}.${own}`
-      : `- This same question on this channel, the last ${n} times, oldest first: ${r.here.map((x) => x.outcome).join(", ")}.${own}`);
-  }
-  if (r.elsewhere) {
-    const n = r.elsewhere.yes + r.elsewhere.no;
-    lines.push(`- This same question on other channels${game ? ` streaming ${JSON.stringify(game)}` : ""}: yes ${r.elsewhere.yes} of ${n} time${n === 1 ? "" : "s"}.`);
-  }
-  if (r.lately.length) {
-    lines.push(`- Other calls on this channel lately: ${r.lately.map((x) => `${quoted(x.question)} ${x.outcome}, ${ago(x.daysAgo)}`).join("; ")}.`);
-  }
-  return lines.join("\n");
+  return here.length || elsewhere ? { here, elsewhere } : null;
 }
 
 /**
- * The count chat hears when the record decided oddie's side, or "" when the
+ * The count chat hears when the record turned oddie's side, or "" when the
  * record has too few results or most of them went the other way: then the
- * line says what the reader saw in the picture, as ever. Always how often it
+ * side is not turned, and the line says what the reader saw in the picture,
+ * as ever (src/live/oddieLearn.ts oddieDecides). Always how often it
  * happened, whichever side oddie took: "happened 1 of the last 6 times"
  * under a NO reads as it should.
  */
@@ -210,20 +197,26 @@ export function recordWhy(r: OddieRecord | null, pick: Side): string {
   return "";
 }
 
-/** ODDIE_RECORD=off on Railway: the reader gets the picture alone. What is kept with each call stays kept. */
+/** ODDIE_RECORD=off on Railway: no record is read, nothing is learned, and oddie says what the reader
+ *  saw in the picture. What is kept with each call stays kept. */
 export const recordOn = (): boolean => !/^(off|0|false|no)$/i.test(process.env.ODDIE_RECORD ?? "");
 
 export interface OddieScore {
   /** Calls oddie made a call of its own on that have their result, and how many it called right. */
   calls: number;
   right: number;
-  /** The same, apart: calls made with a record in hand, and from the picture alone. */
+  /** The same, apart: calls whose reader was handed a record with the picture (29-30 Nov), and the rest. */
   withRecord: { calls: number; right: number };
   pictureOnly: { calls: number; right: number };
   /** By how sure the reader said it was: a reader that says 0.8 should be right about 8 times in 10. */
   bySure: Array<{ from: number; to: number; calls: number; right: number }>;
   /** Where the room took a side too (more answers one way than the other): who was right more often. */
   againstChat: { calls: number; oddieRight: number; chatRight: number };
+  /** Calls with the reader's own chance kept beside what oddie said (src/live/oddieLearn.ts): how
+   *  often each was right, how far off each was (Brier: the mean squared gap between the chance
+   *  and what happened, lower is better), and how often what oddie learned turned the reader's
+   *  side, and how often that turn was right. */
+  learning: { calls: number; readerRight: number; right: number; readerBrier: number; brier: number; turned: number; turnedRight: number };
 }
 
 /** How oddie's own calls have done so far (scripts/peek-oddie.ts). */
@@ -237,6 +230,13 @@ export function oddieScore(past: PastCall[]): OddieScore {
     return { from, to, ...count(rows) };
   });
   const sided = made.filter((p) => p.yes !== p.no);
+  // The reader's side is where its chance leans; at an even chance, it is taken to be oddie's.
+  const learnt = made.filter((p) => p.read !== null && p.sure !== null);
+  const y = (p: PastCall) => (p.outcome === "yes" ? 1 : 0);
+  const readSide = (p: PastCall) => (p.read! > 0.5 ? "yes" : p.read! < 0.5 ? "no" : p.oddie);
+  const saidChance = (p: PastCall) => (p.oddie === "yes" ? p.sure! : 1 - p.sure!);
+  const mean = (f: (p: PastCall) => number) => (learnt.length ? learnt.reduce((s, p) => s + f(p), 0) / learnt.length : 0);
+  const turned = learnt.filter((p) => readSide(p) !== p.oddie);
   return {
     ...count(made),
     withRecord: count(made.filter((p) => p.hadRecord)),
@@ -244,5 +244,10 @@ export function oddieScore(past: PastCall[]): OddieScore {
     bySure,
     againstChat: { calls: sided.length, oddieRight: sided.filter((p) => p.oddie === p.outcome).length,
       chatRight: sided.filter((p) => (p.yes > p.no ? "yes" : "no") === p.outcome).length },
+    learning: {
+      calls: learnt.length, readerRight: learnt.filter((p) => readSide(p) === p.outcome).length, right: learnt.filter((p) => p.oddie === p.outcome).length,
+      readerBrier: mean((p) => (p.read! - y(p)) ** 2), brier: mean((p) => (saidChance(p) - y(p)) ** 2),
+      turned: turned.length, turnedRight: turned.filter((p) => p.oddie === p.outcome).length,
+    },
   };
 }

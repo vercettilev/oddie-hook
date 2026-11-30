@@ -116,6 +116,13 @@ ALTER TABLE live_call ADD COLUMN IF NOT EXISTS oddie_full text;
 ALTER TABLE live_call ADD COLUMN IF NOT EXISTS oddie_model text;
 ALTER TABLE live_call ADD COLUMN IF NOT EXISTS oddie_game text;
 ALTER TABLE live_call ADD COLUMN IF NOT EXISTS oddie_record text;
+-- Since 30 Nov the reader is handed the picture alone (oddie_record stays empty)
+-- and oddie learns from its results game by game (src/live/oddieLearn.ts): the
+-- reader's own chance that the answer is yes, and what the learning made of it,
+-- both kept whichever was said, so the two are compared on the same calls.
+-- oddie_sure is then how sure oddie was of the side it said.
+ALTER TABLE live_call ADD COLUMN IF NOT EXISTS oddie_read real;
+ALTER TABLE live_call ADD COLUMN IF NOT EXISTS oddie_learned real;
 CREATE UNIQUE INDEX IF NOT EXISTS live_call_match_idx ON live_call (platform, channel_id, match_id) WHERE match_id IS NOT NULL;
 -- The picture a call was settled on, kept so anybody can see what oddie saw
 -- (Lev, 27 Oct, after Dibs asked how a settle can be checked): one per call.
@@ -994,9 +1001,10 @@ export async function keepOddieCall(callId: string, pick: Side, why: string, mor
   const text = why.replace(/\s+/g, " ").trim().slice(0, 80);
   if (!/^\d{1,18}$/.test(callId)) return false;
   const short = (s: string | null | undefined, max: number) => (typeof s === "string" && s.trim() ? s.trim().slice(0, max) : null);
+  const share = (x: number | null | undefined) => (typeof x === "number" && Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : null);
   const kept: OddieMore = {
-    sure: typeof more.sure === "number" && Number.isFinite(more.sure) ? Math.max(0, Math.min(1, more.sure)) : null,
-    full: short(more.full, 200), model: short(more.model, 80), game: short(more.game, 120), record: short(more.record, 2000),
+    sure: share(more.sure), full: short(more.full, 200), model: short(more.model, 80), game: short(more.game, 120),
+    read: share(more.read), learned: share(more.learned),
   };
   if (!STORE_PERSISTENT) {
     const c = memCalls.get(callId);
@@ -1007,9 +1015,9 @@ export async function keepOddieCall(callId: string, pick: Side, why: string, mor
   }
   await schema();
   const { rowCount } = await storeDb().query(
-    `UPDATE live_call SET oddie_pick = $2, oddie_why = $3, oddie_sure = $4, oddie_full = $5, oddie_model = $6, oddie_game = $7, oddie_record = $8
+    `UPDATE live_call SET oddie_pick = $2, oddie_why = $3, oddie_sure = $4, oddie_full = $5, oddie_model = $6, oddie_game = $7, oddie_read = $8, oddie_learned = $9
       WHERE id = $1 AND oddie_pick IS NULL AND locked_at IS NULL AND settled_at IS NULL AND canceled_at IS NULL`,
-    [callId, pick, text, kept.sure, kept.full, kept.model, kept.game, kept.record]);
+    [callId, pick, text, kept.sure, kept.full, kept.model, kept.game, kept.read, kept.learned]);
   return (rowCount ?? 0) > 0;
 }
 
@@ -1037,33 +1045,38 @@ export async function oddieFrame(callId: string): Promise<Buffer | null> {
  * Calls with their result, newest first: what oddie's record is read from as
  * a call opens (src/live/oddieRecord.ts), and what its score is counted on
  * (scripts/peek-oddie.ts). One channel's, or every channel's; all of them, or
- * only those oddie made a call of its own on. Canceled calls have no result
- * and are not here.
+ * only those oddie made a call of its own on; any game, or the calls oddie
+ * made while the stream was in one category (its name in any case). Canceled
+ * calls have no result and are not here.
  */
-export async function settledCalls(q: { limit: number; channel?: { platform: Platform; channelId: string }; ownOnly?: boolean }): Promise<PastCall[]> {
+export async function settledCalls(q: { limit: number; channel?: { platform: Platform; channelId: string }; ownOnly?: boolean; game?: string }): Promise<PastCall[]> {
   const max = Math.max(1, Math.min(5000, Math.floor(q.limit)));
+  const game = q.game?.trim() ? q.game.trim().toLowerCase() : null;
+  const share = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
   if (!STORE_PERSISTENT) {
     const out: PastCall[] = [];
     for (const c of memCalls.values()) {
       if (c.settledAt === null || c.canceledAt !== null || c.outcome === null) continue;
       if (q.channel && (c.platform !== q.channel.platform || c.channelId !== q.channel.channelId)) continue;
       if (q.ownOnly && !c.oddie) continue;
+      if (game !== null && c.oddieMore?.game?.trim().toLowerCase() !== game) continue;
       const ch = memChannels.get(ck(c.platform, c.channelId));
       const t = await liveStore.tally(c.id);
       out.push({ id: c.id, platform: c.platform, channelId: c.channelId, name: ch?.name || null, slug: ch?.slug ?? null, question: c.question,
         outcome: c.outcome, openedAt: c.openedAt, settledAt: c.settledAt, matchId: c.matchId, oddie: c.oddie?.pick ?? null,
         sure: c.oddieMore?.sure ?? null, game: c.oddieMore?.game ?? null, model: c.oddieMore?.model ?? null,
-        hadRecord: Boolean(c.oddieMore?.record), yes: t.yes, no: t.no });
+        hadRecord: false, read: share(c.oddieMore?.read), learned: share(c.oddieMore?.learned), yes: t.yes, no: t.no });
     }
     return out.sort((a, b) => b.settledAt - a.settledAt || Number(b.id) - Number(a.id)).slice(0, max);
   }
   await schema();
   type Row = { id: string; platform: Platform; channel_id: string; question: string; outcome: Side; opened_at: Date; settled_at: Date;
     match_id: string | null; oddie_pick: string | null; oddie_sure: number | null; oddie_game: string | null; oddie_model: string | null;
-    had_record: boolean; slug: string | null; name: string | null; yes: number; no: number };
+    oddie_read: number | null; oddie_learned: number | null; had_record: boolean; slug: string | null; name: string | null; yes: number; no: number };
   const { rows } = await storeDb().query<Row>(
     `SELECT c.id, c.platform, c.channel_id, c.question, c.outcome, c.opened_at, c.settled_at, c.match_id,
-            c.oddie_pick, c.oddie_sure, c.oddie_game, c.oddie_model, (c.oddie_record IS NOT NULL) AS had_record, ch.slug, ch.name,
+            c.oddie_pick, c.oddie_sure, c.oddie_game, c.oddie_model, c.oddie_read, c.oddie_learned,
+            (c.oddie_record IS NOT NULL) AS had_record, ch.slug, ch.name,
             count(p.*) FILTER (WHERE p.side = 'yes')::int AS yes, count(p.*) FILTER (WHERE p.side = 'no')::int AS no
        FROM live_call c
        LEFT JOIN live_channel ch ON ch.platform = c.platform AND ch.channel_id = c.channel_id
@@ -1071,14 +1084,15 @@ export async function settledCalls(q: { limit: number; channel?: { platform: Pla
       WHERE c.settled_at IS NOT NULL AND c.canceled_at IS NULL AND c.outcome IN ('yes', 'no')
         AND ($2::text IS NULL OR (c.platform = $2 AND c.channel_id = $3))
         AND (NOT $4::boolean OR c.oddie_pick IS NOT NULL)
+        AND ($5::text IS NULL OR lower(btrim(c.oddie_game)) = $5)
       GROUP BY c.id, ch.slug, ch.name ORDER BY c.settled_at DESC, c.id DESC LIMIT $1`,
-    [max, q.channel?.platform ?? null, q.channel?.channelId ?? null, q.ownOnly === true]);
+    [max, q.channel?.platform ?? null, q.channel?.channelId ?? null, q.ownOnly === true, game]);
   return rows.map((r) => ({
     id: String(r.id), platform: r.platform, channelId: r.channel_id, name: r.name || null, slug: r.slug, question: r.question, outcome: r.outcome,
     openedAt: new Date(r.opened_at).getTime(), settledAt: new Date(r.settled_at).getTime(), matchId: r.match_id,
     oddie: r.oddie_pick === "yes" || r.oddie_pick === "no" ? r.oddie_pick : null,
     sure: typeof r.oddie_sure === "number" ? r.oddie_sure : null, game: r.oddie_game, model: r.oddie_model,
-    hadRecord: r.had_record === true, yes: r.yes, no: r.no,
+    hadRecord: r.had_record === true, read: share(r.oddie_read), learned: share(r.oddie_learned), yes: r.yes, no: r.no,
   }));
 }
 

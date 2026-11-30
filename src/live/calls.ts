@@ -65,7 +65,9 @@
  * yenebilecek misiniz"). On a room call whose stream oddie reads, oddie looks
  * at the stream once as the call opens and says its own YES or NO in chat,
  * with the few words of the picture it went by (src/games/screen.ts
- * pickScreen, src/live/screenCalls.ts). Said before anybody knows the answer
+ * pickScreen, src/live/screenCalls.ts), or where what it learned from its
+ * results turned that side, the count that turned it (src/live/oddieLearn.ts).
+ * Said before anybody knows the answer
  * and kept with the call the moment it is said, once, so it is never changed
  * with hindsight. The result line then says whether oddie called it and who
  * beat it. Oddie's call is no answer in the room: it is not in the tally, it
@@ -292,10 +294,11 @@ export interface LiveCall {
 
 /** Oddie's own call on a question: its side, and the few words of what it went by. */
 export interface OddieCall { pick: Side; why: string }
-/** What is kept beside it, for the calls after it (src/live/oddieRecord.ts): how sure the
- *  reader said it was, its own words in full, the model that made it, the stream's
- *  category then, and the record it was handed, as text. Nothing here is said in chat. */
-export interface OddieMore { sure?: number | null; full?: string | null; model?: string | null; game?: string | null; record?: string | null }
+/** What is kept beside it, for the calls after it (src/live/oddieLearn.ts): how sure
+ *  oddie was of the side it said, the reader's own words in full, the model that read
+ *  the picture, the stream's category then, the reader's own chance that the answer is
+ *  yes, and what oddie learned made of it. Nothing here is said in chat. */
+export interface OddieMore { sure?: number | null; full?: string | null; model?: string | null; game?: string | null; read?: number | null; learned?: number | null }
 
 export interface Tally { yes: number; no: number }
 
@@ -557,8 +560,9 @@ export interface LiveStore {
   saveOddieFrame?(callId: string, jpeg: Buffer): Promise<void>;
   /** Calls with their result, newest first: oddie's record is read from them as a
    *  call opens. `channel`: that channel's only. `ownOnly`: only calls oddie made
-   *  a call of its own on. Absent: its call is made from the picture alone. */
-  settledCalls?(q: { limit: number; channel?: { platform: Platform; channelId: string }; ownOnly?: boolean }): Promise<PastCall[]>;
+   *  a call of its own on. `game`: only those made while the stream was in that
+   *  category. Absent: its call is the reader's, from the picture alone. */
+  settledCalls?(q: { limit: number; channel?: { platform: Platform; channelId: string }; ownOnly?: boolean; game?: string }): Promise<PastCall[]>;
   /** The channel as its streamer is called, for a result about them (LIVE_COPY.settled). Absent: never named. */
   channelName?(platform: Platform, channelId: string): Promise<string | null>;
   /** When the channel's latest results came in, newest first: where this stream's run of them starts. */

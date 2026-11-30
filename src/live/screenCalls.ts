@@ -89,14 +89,15 @@
  * its look ODDIE_CALL_AFTER_RESULT_MS in, not at once: the last round's
  * result screen is still up when the next round opens.
  *
- * ITS RECORD GOES IN WITH THE PICTURE (Lev, 29 Nov: "her tahminden veri
- * toplar ve gitgide daha accurate"). Before the reader is asked, the results
- * oddie has settled are read (src/live/oddieRecord.ts): the same question on
- * this channel, on other channels on the same game, and the channel's other
- * calls lately. Where any speak to the call, the reader gets them beside the
- * picture. What it was handed is kept with the call, and so is the picture,
- * how sure it said it was and the model that made it: the data the next
- * reader is measured on.
+ * IT LEARNS FROM ITS RESULTS, GAME BY GAME (Lev, 29 Nov: "her tahminden
+ * veri toplar ve gitgide daha accurate"; 30 Nov: "her oyunda"). While the
+ * reader looks at the picture, the results oddie has settled are read
+ * (src/live/oddieRecord.ts): the same question on this channel and on other
+ * channels on the same game. What oddie learned from them is weighed over the
+ * reader's call only where it has been the better guess lately
+ * (src/live/oddieLearn.ts). Each call keeps the picture, the reader's own
+ * chance, the learned one, what oddie said and the model that read it: what
+ * the next call learns from, and what the two are measured on.
  *
  * WHAT IT NEVER DOES. It never looks in the first minute of a call, so the
  * last match's result screen, still up when the next call opens, cannot
@@ -109,7 +110,8 @@ import { createHash } from "node:crypto";
 import { personFixOutage } from "../inference.js";
 import { callScope, deathWindowOf, roundNotMatch, statRule } from "../games/screen.js";
 import { isRoomCall, oddieCalled, screenGivesUp, settleOnScreen, settleWindowOut, type LiveCall, type LiveDeps } from "./calls.js";
-import { recordFor, recordOn, recordText, recordWhy, RECORD_READS_ELSEWHERE, RECORD_READS_HERE, type OddieRecord } from "./oddieRecord.js";
+import { recordFor, recordOn, RECORD_READS_ELSEWHERE, RECORD_READS_HERE, type PastCall } from "./oddieRecord.js";
+import { chanceOf, learnFor, oddieDecides } from "./oddieLearn.js";
 
 /** How often an open room call's picture is read: a result screen does not stay up long. */
 export const SCREEN_EVERY_MS = 4_000;
@@ -420,44 +422,46 @@ async function oddieCallsThem(deps: LiveDeps, source: NonNullable<LiveDeps["scre
 }
 
 /**
- * How earlier calls came out, for the call oddie is about to make
- * (src/live/oddieRecord.ts), or null: none speak to it, the store keeps none,
- * ODDIE_RECORD is off, or the store could not be read. A record that cannot
- * be read never costs the call: it is made from the picture alone, as before.
+ * The calls settled so far that oddie's call can learn from
+ * (src/live/oddieRecord.ts), or null: the store keeps none, ODDIE_RECORD is
+ * off, or the store could not be read. Results that cannot be read never cost
+ * the call: it is the reader's, as it saw the picture.
  */
-async function recordOf(deps: LiveDeps, call: LiveCall, name: string, game: string | null): Promise<OddieRecord | null> {
+async function pastOf(deps: LiveDeps, call: LiveCall, game: string | null): Promise<PastCall[] | null> {
   if (!deps.store.settledCalls || !recordOn()) return null;
   try {
-    // The channel's own results, and where the game is known, the calls oddie made on it anywhere.
+    // The channel's own results, and where the game is known, the calls oddie made in that game anywhere.
     const [here, elsewhere] = await Promise.all([
       deps.store.settledCalls({ limit: RECORD_READS_HERE, channel: { platform: call.platform, channelId: call.channelId } }),
-      game ? deps.store.settledCalls({ limit: RECORD_READS_ELSEWHERE, ownOnly: true }) : Promise.resolve([]),
+      game ? deps.store.settledCalls({ limit: RECORD_READS_ELSEWHERE, ownOnly: true, game }) : Promise.resolve([]),
     ]);
-    return recordFor(call, [name], game, [...here, ...elsewhere]);
+    return [...here, ...elsewhere];
   } catch (e) {
     deps.log("screen: oddie's record not read", { platform: call.platform, channel: call.channelId, id: call.id, err: (e as Error).message.slice(0, 200) });
     return null;
   }
 }
 
-/** One picture and the record, one answer, said in chat and kept with the call. */
+/** One picture, one answer, weighed with what oddie learned, said in chat and kept with the call. */
 async function ownCallOnce(deps: LiveDeps, source: NonNullable<LiveDeps["screen"]>, call: LiveCall, name: string, now: number): Promise<void> {
   ownTries.set(call.id, (ownTries.get(call.id) ?? 0) + 1);
   try {
     const jpeg = await source.grab(call.platform, call.channelId);
     if (!jpeg) return;
     const game = gameAt.get(keyOf(call))?.game ?? null;
-    const record = await recordOf(deps, call, name, game);
-    const given = record ? recordText(record, game) : null;
-    const p = await source.pick!(jpeg, call.question, name, game, given);
+    // The results are read while the reader looks: chat never waits on them.
+    const [p, past] = await Promise.all([source.pick!(jpeg, call.question, name, game), pastOf(deps, call, game)]);
     // The reader has answered: it is never asked this call again, whatever it said.
     ownTries.set(call.id, ODDIE_CALL_TRIES);
-    // Chat hears the count only where the reader says the record decided it and the count agrees.
-    const why = p && p.by === "record" ? recordWhy(record, p.pick) || p.why : p?.why ?? null;
-    deps.log("screen pick", { platform: call.platform, channel: call.channelId, id: call.id, pick: p?.pick ?? null, sure: p?.sure ?? null, why, full: p?.full ?? null,
-      by: p?.by ?? null, record: record ? { here: record.here.length, elsewhere: record.elsewhere ? record.elsewhere.yes + record.elsewhere.no : 0, lately: record.lately.length } : null });
-    if (!p || why === null) return;
-    const kept = await oddieCalled(call, p.pick, why, deps, { sure: p.sure, full: p.full ?? null, model: p.model ?? null, game, record: given });
+    const read = p ? chanceOf(p.pick, p.sure) : null;
+    const learned = p && past ? learnFor(call, [name], game, past, read!) : null;
+    const said = p ? oddieDecides(p, learned, past ? recordFor(call, [name], game, past) : null) : null;
+    deps.log("screen pick", { platform: call.platform, channel: call.channelId, id: call.id, pick: p?.pick ?? null, sure: p?.sure ?? null, why: p?.why ?? null, full: p?.full ?? null,
+      learned: learned ? { chance: Math.round(learned.chance * 1000) / 1000, use: learned.use, rows: learned.rows, guard: learned.guard.calls } : null,
+      said: said ? { pick: said.pick, sure: Math.round(said.sure * 1000) / 1000, why: said.why, turned: said.turned } : null });
+    if (!p || !said) return;
+    const kept = await oddieCalled(call, said.pick, said.why, deps,
+      { sure: said.sure, full: p.full ?? null, model: p.model ?? null, game, read, learned: learned?.chance ?? null });
     // The picture it went by is kept after the line is said: chat never waits on it.
     if (kept && deps.store.saveOddieFrame) {
       await deps.store.saveOddieFrame(call.id, jpeg).catch((e) => deps.log("oddie's frame not kept", { id: call.id, err: (e as Error).message.slice(0, 200) }));
