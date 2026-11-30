@@ -6,9 +6,18 @@
  * (src/games/screen.ts pickScreen). Over it sits a small model, one for each
  * game and question, learned from the calls on that question in that game
  * that have their result (oddieRecord.ts sameQuestion): how far to trust the
- * reader's chance, this channel's history on the question, and the game's.
+ * reader's chance, this channel's history on the question, the game's, and
+ * how the channel's previous call of it just came out (LAST_WITHIN_MS).
  * Nothing is trained ahead. Every game starts at the reader alone and moves
  * only as its own results come in, held back the more, the fewer they are.
+ *
+ * WHAT JUST HAPPENED (Lev, 30 Nov: "valorantta öğrenme işi gta 6'dan iyi
+ * çalışmalıydı"). How often a question comes out yes says nothing where it is
+ * half and half, as a Valorant round is. What does: on the recorded rounds a
+ * team that won the round before won the next 68 % of the time, one that lost
+ * it 37 % (217 rounds whose round before was read), and after a lost pistol
+ * round 1 in 13. So the last result is something it can learn, for any
+ * question: nothing says what it means; the results do.
  *
  * A GUARD. What it learned is used only where it has been the better guess on
  * the latest calls of that game and question (GUARD_CALLS of them, at least
@@ -33,8 +42,12 @@
  *     0.136), what oddie says 93.2 % (0.079); it turned the reader's side 25
  *     times, rightly 23.
  *   Valorant, "will we win this round?" (398 rounds, 50.5 % yes; a side on
- *     390): 57.9 % both ways, the learned guess never used. A round that is a
- *     coin flip stays one, and the guard keeps the reader's call.
+ *     390): 57.9 % both ways, the learned guess never used. With the last
+ *     result to learn from, the learned guess alone would have been right on
+ *     59.7 %, and 4 to 5 points over the reader in the second half of the
+ *     rounds, but on 390 rounds across 7 streamers that is not more than luck,
+ *     and the guard keeps the reader's call. It needs more rounds than these:
+ *     every round played with a call adds one.
  * The first replay held the guard to "better on the latest calls" alone: it
  * let the learned guess in on 30 Valorant rounds and turned 2, both wrongly.
  * Hence GUARD_SURE.
@@ -49,8 +62,11 @@ export const GUARD_CALLS = 60;
 export const GUARD_MIN = 20;
 /** ...and only where it was better by more than this many standard errors of the gain: by more than luck. */
 export const GUARD_SURE = 2;
+/** The channel's last result on the question counts only if it came in this soon before the call
+ *  opened: the round just played, not last night's. */
+export const LAST_WITHIN_MS = 20 * 60_000;
 /** Where it starts: the reader's chance, as it is, and nothing else. */
-const START = [0, 1, 0, 0];
+const START = [0, 1, 0, 0, 0];
 /** How hard it is held to the start, against the pull of the results: the fewer, the harder it holds. */
 const HOLD = 2;
 
@@ -69,17 +85,22 @@ type At = { id: string; platform: Platform; channelId: string; openedAt: number 
 /** What a call is weighed on: the reader's chance, and the yes share of the question on this
  *  channel and in the game, from what had settled when the call opened. Few results say little,
  *  so the game's share is held toward one half and the channel's toward the game's. As log-odds:
- *  [1, reader, channel, game]. */
+ *  [1, reader, channel, game], and last, how the channel's previous call of it came out if that
+ *  was within LAST_WITHIN_MS: 1 yes, -1 no, 0 none. */
 export function features(read: number, at: At, pool: PastCall[]): number[] {
   let yg = 0, ng = 0, yc = 0, nc = 0;
+  let last: PastCall | null = null;
   for (const p of pool) {
     if (p.id === at.id || p.settledAt > at.openedAt) continue;
     yg += yes(p); ng++;
-    if (p.platform === at.platform && p.channelId === at.channelId) { yc += yes(p); nc++; }
+    if (p.platform === at.platform && p.channelId === at.channelId) {
+      yc += yes(p); nc++;
+      if (at.openedAt - p.settledAt <= LAST_WITHIN_MS && (!last || bySettled(p, last) > 0)) last = p;
+    }
   }
   const game = (yg + 1) / (ng + 2);
   const channel = (yc + 2 * game) / (nc + 2);
-  return [1, logit(read), logit(channel), logit(game)];
+  return [1, logit(read), logit(channel), logit(game), last ? (yes(last) ? 1 : -1) : 0];
 }
 
 /** a·x = b for a small square system (Gaussian elimination, largest pivot first). */

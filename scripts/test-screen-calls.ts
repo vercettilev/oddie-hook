@@ -9,7 +9,7 @@
 import { handleChat, lockDue, parseCommand, LIVE_COPY, _resetLive, type ChatMessage, type LiveDeps } from "../src/live/calls.js";
 import { callFrame, keepMoment, keepOddieCall, labeledMoments, liveStore, momentStats, oddieFrame, recentCalls, saveChannel, saveOddieFrame, settledCalls, _resetLiveStore, _setMomentCap, MOMENT_FRAMES_MB } from "../src/store/live.js";
 import { learningCurve, oddieScore, questionKey, recordFor, recordWhy, RECORD_HERE_MAX, RECORD_SAY_ELSEWHERE_MIN, RECORD_SAY_MIN, type OddieRecord, type PastCall } from "../src/live/oddieRecord.js";
-import { chanceOf, features, learnFor, oddieDecides, GUARD_CALLS, GUARD_MIN, GUARD_SURE } from "../src/live/oddieLearn.js";
+import { chanceOf, features, learnFor, oddieDecides, GUARD_CALLS, GUARD_MIN, GUARD_SURE, LAST_WITHIN_MS } from "../src/live/oddieLearn.js";
 import { NOT_A_GAME, SCREEN_AFTER_RESULT_MS, SCREEN_DEATH_GRACE_MS, SCREEN_IDLE_MS, SCREEN_WINDOW_SLACK_MS, watchScreens, _resetScreens, SCREEN_AGREE_MS, SCREEN_GRACE_MS, SCREEN_EVERY_MS, SCREEN_CONFIRM_MS, SCREEN_MAX_AGE_MS, SCREEN_TICK_MS, SCREEN_EVENT_EVERY_MS, SCREEN_EVENT_MAX_AGE_MS, SCREEN_PER_HOUR, SCREEN_OUTAGE_MS, SCREEN_ALERT_GAP_MS, SCREEN_OPS_COPY, SCREEN_X_EVERY_MS, SCREEN_X_PER_HOUR, ODDIE_CALL_AFTER_RESULT_MS, ODDIE_CALL_TRIES, ODDIE_CALL_WITHIN_MS, MOMENT_EVERY_MS } from "../src/live/screenCalls.js";
 import { recordScreenSpend, _resetScreenBudget } from "../src/games/screenBudget.js";
 import { askScreen, callScope, cleanSeen, cleanWhy, deathWindowOf, fetchPicture, parsePick, parseScreen, parseStat, pickPrompt, pickScreen, quotedResult, shrinkFrame, PICK_MODEL, roundNotMatch, screenPrompt, screenSource, statRule, winnerDecides, SCREEN_FRAME_WIDTH, WHY_MAX_CHARS, WHY_MAX_WORDS, type ScreenPick, type ScreenReading, type ScreenSource } from "../src/games/screen.js";
@@ -1449,7 +1449,9 @@ Take a side, yes or no, even when the picture says little: a call from the scene
   check("...and only where it was better by more than luck: a small lead with a wide spread is not used",
     lucky.guard.calls === 60 && lucky.guard.learned < lucky.guard.reader && !lucky.use && GUARD_SURE === 2, JSON.stringify(lucky.guard));
   // A question that does not lean, and a reader that knows nothing of it: its yes and the result go their own ways.
-  const flip = Array.from({ length: 60 }, (_, i) => pc({ question: dq, outcome: i % 2 ? "yes" : "no", settledAt: T - (61 - i) * 60_000,
+  // Half yes, and half of them as the one before: nothing in how they come out, or in what the reader said, tells the next.
+  const coin = "yynnynny";
+  const flip = Array.from({ length: 60 }, (_, i) => pc({ question: dq, outcome: coin[i % 8] === "y" ? "yes" : "no", settledAt: T - (61 - i) * 60_000,
     oddie: i % 3 ? "no" : "yes", sure: 0.7, game: gta, read: i % 3 ? 0.3 : 0.7, learned: i % 3 ? 0.3 : 0.7 }));
   const flipped = learnFor(now, ["nova"], gta, flip, 0.7)!;
   check("on a coin flip it learns that the reader's yes says little and stays near one half, and is not used",
@@ -1461,7 +1463,22 @@ Take a side, yes or no, even when the picture says little: a call from the scene
   const lg = (p: number) => Math.log(p / (1 - p));
   const fx = features(0.7, late, [early, during, late]);
   check("a call is weighed on the results it opened with: the reader's chance, the channel's yes share and the game's, held toward one half when few",
-    Math.abs(fx[1] - lg(0.7)) < 1e-12 && Math.abs(fx[3] - lg(2 / 3)) < 1e-12 && Math.abs(fx[2] - lg(2 / 3)) < 1e-12 && fx[0] === 1, JSON.stringify(fx));
+    Math.abs(fx[1] - lg(0.7)) < 1e-12 && Math.abs(fx[3] - lg(2 / 3)) < 1e-12 && Math.abs(fx[2] - lg(2 / 3)) < 1e-12 && fx[0] === 1 && fx[4] === 0 && fx.length === 5,
+    JSON.stringify(fx));
+  // ...and how the channel's previous call of the question just came out.
+  const lost = pc({ question: dq, outcome: "no", settledAt: T - 28 * 60_000 });
+  const opensAt = (openedAt: number, channelId = "100") => ({ id: "x1", platform: "kick" as const, channelId, openedAt });
+  check("...and how the channel's previous call of it just came out: 1 yes, -1 no, nothing once older than LAST_WITHIN_MS or on another channel",
+    features(0.7, opensAt(T - 25 * 60_000), [early, during, lost])[4] === -1 && features(0.7, opensAt(T - 29 * 60_000), [early, during, lost])[4] === 1
+    && features(0.7, opensAt(T - 30 * 60_000 + LAST_WITHIN_MS + 1), [early, during])[4] === 0
+    && features(0.7, opensAt(T - 25 * 60_000, "200"), [early, during, lost])[4] === 0 && LAST_WITHIN_MS === 20 * 60_000);
+  // Rounds that run in streaks, as Valorant's do: each comes out as the one before 4 times in 5, and the reader knows nothing.
+  const streaks = Array.from({ length: 60 }, (_, i) => pc({ question: dq, outcome: Math.floor(i / 5) % 2 === 0 ? "yes" : "no", game: gta,
+    openedAt: T - (200 - 2 * i) * 60_000, settledAt: T - (199 - 2 * i) * 60_000, read: 0.5, learned: 0.5 }));
+  const afterNo = learnFor({ ...now, openedAt: T - 80 * 60_000 }, ["nova"], gta, streaks, 0.5)!;
+  const afterYes = learnFor({ ...now, openedAt: T - 90 * 60_000 }, ["nova"], gta, streaks.slice(0, 55), 0.5)!;
+  check("where results run in streaks it learns, from the results alone, that the next tends to come out as the last one did",
+    afterYes.chance > 0.6 && afterNo.chance < 0.4 && afterYes.rows === 55 && afterNo.rows === 60, JSON.stringify({ afterYes: afterYes.chance, afterNo: afterNo.chance }));
   check("it learns per game and question, from what had settled when the call opened",
     learnFor(now, ["nova"], "Fortnite", lean, 0.7)?.rows === 0 && learnFor({ ...now, question: "will I win this race?" }, ["nova"], gta, lean, 0.7)?.rows === 0
     && learnFor({ ...now, openedAt: T - 30 * 60_000 }, ["nova"], gta, lean, 0.7)?.rows === 32 && learnFor({ ...now, question: "?" }, ["nova"], gta, lean, 0.7) === null);
