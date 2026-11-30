@@ -84,7 +84,10 @@
  * doors as any look (the channel reads its stream, the stream is live, a game
  * is on, the day's budget is not spent) and runs beside the pass's looks,
  * never in front of them. It has no say in the result: the reader that
- * settles is asked its own question and never sees oddie's call.
+ * settles is asked its own question and never sees oddie's call. A call that
+ * opens right after the channel's last result (a round of !call repeat) gets
+ * its look ODDIE_CALL_AFTER_RESULT_MS in, not at once: the last round's
+ * result screen is still up when the next round opens.
  *
  * WHAT IT NEVER DOES. It never looks in the first minute of a call, so the
  * last match's result screen, still up when the next call opens, cannot
@@ -163,6 +166,12 @@ export const SCREEN_OPS_COPY: Record<"billing" | "auth" | "config", string> = {
 export const ODDIE_CALL_WITHIN_MS = 45_000;
 /** A picture that could not be taken, or a reader that did not answer, is tried this many times in that time. */
 export const ODDIE_CALL_TRIES = 3;
+/** ...but on a call opened soon after the channel's last result (SCREEN_LINGER_MS), not in its
+ *  first this long: that result is still on screen. 30 Nov, IsaacBeast's GTA 6: round 2 of his
+ *  death call opened two seconds after his death, and oddie's call was made on the "wasted" still
+ *  up ("oddie says YES: wasted screen indicates recent death occurred"). On that stream the death
+ *  screen, the black after it and the way back into the game took about twelve seconds. */
+export const ODDIE_CALL_AFTER_RESULT_MS = 20_000;
 
 /** A call opened this soon after the channel's last result may open on that result, still on screen. */
 export const SCREEN_LINGER_MS = 5 * 60_000;
@@ -185,6 +194,8 @@ const liveAt = new Map<string, { at: number; live: boolean }>();
 const gameAt = new Map<string, { at: number; game: string | null }>();
 /** How often oddie's own call was tried on each new call; ODDIE_CALL_TRIES once the reader has answered. */
 const ownTries = new Map<string, number>();
+/** Whether each new call opened soon after the channel's last result: asked of the store once a call. */
+const ownSoon = new Map<string, boolean>();
 let channelsAt = 0;
 let channelInfo = new Map<string, { name: string; matchCalls: boolean }>();
 let outageUntil = 0;
@@ -194,7 +205,7 @@ let listedAt = 0;
 
 /** Test seam. */
 export function _resetScreens(): void {
-  looks.clear(); handed.clear(); spent.clear(); liveAt.clear(); gameAt.clear(); ownTries.clear(); channelInfo = new Map(); channelsAt = 0; outageUntil = 0;
+  looks.clear(); handed.clear(); spent.clear(); liveAt.clear(); gameAt.clear(); ownTries.clear(); ownSoon.clear(); channelInfo = new Map(); channelsAt = 0; outageUntil = 0;
   alertedAt.clear(); listed = []; listedAt = 0;
 }
 
@@ -296,6 +307,7 @@ export async function watchScreens(deps: LiveDeps): Promise<number> {
   for (const id of looks.keys()) if (!open.has(id)) looks.delete(id);
   for (const id of spent.keys()) if (!open.has(id)) spent.delete(id);
   for (const id of ownTries.keys()) if (!open.has(id)) ownTries.delete(id);
+  for (const id of ownSoon.keys()) if (!open.has(id)) ownSoon.delete(id);
   const unsettled = new Set(listed.map((c) => c.id));
   for (const id of handed) if (!unsettled.has(id)) handed.delete(id);
   if (!calls.length) return 0;
@@ -386,6 +398,9 @@ async function oddieCallsThem(deps: LiveDeps, source: NonNullable<LiveDeps["scre
       if (take.length >= SCREENS_PER_PASS) break;
       const ch = chans.get(keyOf(call));
       if (!ch || !ch.matchCalls || !(await isLive(deps, call, now)) || (await notAGame(deps, call, now)) || (await screenBudgetSpent(now))) continue;
+      // The last result may still be up: a call opened right after one is looked at a little later.
+      if (!ownSoon.has(call.id)) ownSoon.set(call.id, await soonAfterResult(deps, call));
+      if (ownSoon.get(call.id) && now - call.openedAt < ODDIE_CALL_AFTER_RESULT_MS) continue;
       take.push({ call, name: ch.name });
     }
     await Promise.all(take.map(({ call, name }) => ownCallOnce(deps, source, call, name, now)));

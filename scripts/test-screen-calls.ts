@@ -8,7 +8,7 @@
 
 import { handleChat, lockDue, parseCommand, LIVE_COPY, _resetLive, type ChatMessage, type LiveDeps } from "../src/live/calls.js";
 import { callFrame, liveStore, recentCalls, saveChannel, _resetLiveStore } from "../src/store/live.js";
-import { NOT_A_GAME, SCREEN_AFTER_RESULT_MS, SCREEN_DEATH_GRACE_MS, SCREEN_IDLE_MS, SCREEN_WINDOW_SLACK_MS, watchScreens, _resetScreens, SCREEN_AGREE_MS, SCREEN_GRACE_MS, SCREEN_EVERY_MS, SCREEN_CONFIRM_MS, SCREEN_MAX_AGE_MS, SCREEN_TICK_MS, SCREEN_EVENT_EVERY_MS, SCREEN_EVENT_MAX_AGE_MS, SCREEN_PER_HOUR, SCREEN_OUTAGE_MS, SCREEN_ALERT_GAP_MS, SCREEN_OPS_COPY, SCREEN_X_EVERY_MS, SCREEN_X_PER_HOUR, ODDIE_CALL_TRIES, ODDIE_CALL_WITHIN_MS } from "../src/live/screenCalls.js";
+import { NOT_A_GAME, SCREEN_AFTER_RESULT_MS, SCREEN_DEATH_GRACE_MS, SCREEN_IDLE_MS, SCREEN_WINDOW_SLACK_MS, watchScreens, _resetScreens, SCREEN_AGREE_MS, SCREEN_GRACE_MS, SCREEN_EVERY_MS, SCREEN_CONFIRM_MS, SCREEN_MAX_AGE_MS, SCREEN_TICK_MS, SCREEN_EVENT_EVERY_MS, SCREEN_EVENT_MAX_AGE_MS, SCREEN_PER_HOUR, SCREEN_OUTAGE_MS, SCREEN_ALERT_GAP_MS, SCREEN_OPS_COPY, SCREEN_X_EVERY_MS, SCREEN_X_PER_HOUR, ODDIE_CALL_AFTER_RESULT_MS, ODDIE_CALL_TRIES, ODDIE_CALL_WITHIN_MS } from "../src/live/screenCalls.js";
 import { recordScreenSpend, _resetScreenBudget } from "../src/games/screenBudget.js";
 import { askScreen, callScope, cleanSeen, cleanWhy, deathWindowOf, fetchPicture, parsePick, parseScreen, parseStat, pickPrompt, quotedResult, roundNotMatch, screenPrompt, screenSource, statRule, winnerDecides, SCREEN_FRAME_WIDTH, WHY_MAX_CHARS, WHY_MAX_WORDS, type ScreenPick, type ScreenReading, type ScreenSource } from "../src/games/screen.js";
 import { decodeFrame, grabFrame, nearFrames } from "../src/games/frames.js";
@@ -306,6 +306,20 @@ console.log("\nthe words the reader quotes answer a plain win call");
   const notWasted = ["Mission in progress, red environment, g…", "chat says wasted lol", "Phone menu screen, mission not started…", "26 hours minutes before my games house…", "BUSTED"];
   check("...and only a reading that opens on it: chat quoting it, a red frame or Busted answer nothing",
     notWasted.every((x) => dead(x, "will isaac die in the next mission").answer === "unclear"), notWasted.filter((x) => dead(x, "will isaac die in the next mission").answer !== "unclear").join(" | "));
+  // A failed mission is not a death (30 Nov, IsaacBeast's GTA 6, call 57): "FAILED / THE CONVOY GOT AWAY" was read a
+  // sure YES twice, in the first two phrases below, and round 2 of his death call closed on it with nobody dead.
+  const sureYes = (seen: string, q = "will IsaacBeast die in the next 15 minutes?", streamer = "IsaacBeast") => quotedResult(q, streamer, { answer: "yes", sure: 0.95, seen });
+  const notADeath = ["FAILED screen displayed on game", "Failed screen displayed in center of ga…", "MISSION FAILED, the convoy got away", "Mission failure screen", "BUSTED", "Busted screen, arrested by police"];
+  check("a sure YES that quotes a failed mission or an arrest, and no death, settles no death call about the streamer",
+    notADeath.every((x) => sureYes(x).answer === "unclear" && dieCalls.every((q) => sureYes(x, q).answer === "unclear")),
+    notADeath.filter((x) => sureYes(x).answer !== "unclear" || dieCalls.some((q) => sureYes(x, q).answer !== "unclear")).join(" | "));
+  const stillADeath = ["wasted", "WASTED then mission failed", "MISSION FAILED: Jason died", "Failed, character dead on ground", "Mission failed, you were killed", "YOU DIED", "Red screen, character down"];
+  check("...where the evidence says the player died the YES stands, and so does one that quotes neither",
+    stillADeath.every((x) => sureYes(x).answer === "yes"), stillADeath.filter((x) => sureYes(x).answer !== "yes").join(" | "));
+  check("...a NO or an unsure reading is left as it was, and so is a YES on any call that is not the streamer's death",
+    quotedResult("will I die in the next 15 minutes?", "IsaacBeast", { answer: "no", sure: 0.95, seen: "FAILED" }).answer === "no"
+    && dead("FAILED screen displayed on game", "will isaac die in the next mission").answer === "unclear"
+    && ["will I fail this mission?", "will Lucia die in this mission?", "will the cops die?", "will I survive this mission?", "will I get busted?"].every((q) => sureYes("MISSION FAILED", q).answer === "yes" && sureYes("BUSTED", q).answer === "yes"));
   // Off The Grid's results screen (25 Nov), as the production reader quoted it.
   const otg = (seen: string, q = "will Aleksa win this match?") => quotedResult(q, "Aleksa Flamingo 🦩", { answer: "unclear", sure: 0.95, seen });
   check("Off The Grid: a placing other than first answers a plain win call NO",
@@ -1196,15 +1210,39 @@ console.log("\noddie makes its own call as a call opens, and the result says who
     again !== undefined && (await liveStore.keepOddie!(again.id, "no", "late")) === false && (await liveStore.keepOddie!("999999", "no", "x")) === false
     && (await liveStore.keepOddie!("not-a-call", "no", "x")) === false);
 
+  // The next round opens on the last one's result, still on screen (30 Nov, IsaacBeast's GTA 6: round 2 opened two
+  // seconds after his death and oddie's call read "wasted screen indicates recent death occurred").
   const rp = await room({ own: true });
   await handleChat(rp.line("nova", `!call repeat ${q}`, true), rp.deps);
   await rp.at(1_000);
+  check("the first round of a repeat gets oddie's call at once, as any call does", rp.ownAsked.length === 1 && says(rp).length === 1);
   await handleChat(rp.line("nova", "!call yes", true), rp.deps);
   rp.ownCalls.push({ pick: "yes", sure: 0.7, why: "full health" });
-  await rp.at(7_000);
-  check("each round of a repeat gets a call of its own",
+  for (let t = 7_000; t < 1_000 + ODDIE_CALL_AFTER_RESULT_MS; t += 1_000) await rp.at(t);
+  check("the round after a result is not looked at in its first twenty seconds: the last result is still on screen",
+    rp.ownAsked.length === 1 && rp.counts().grabs === 1 && says(rp).length === 1 && ODDIE_CALL_AFTER_RESULT_MS === 20_000 && ODDIE_CALL_AFTER_RESULT_MS < ODDIE_CALL_WITHIN_MS,
+    JSON.stringify({ asked: rp.ownAsked.length, counts: rp.counts() }));
+  await rp.at(1_000 + ODDIE_CALL_AFTER_RESULT_MS);
+  check("...then each round of a repeat gets a call of its own",
     rp.ownAsked.length === 2 && rp.last() === "oddie says YES: full health. Think it's wrong? !no"
     && rp.said.includes(`Result: YES on "${q}" oddie said no.`), rp.said.join(" | "));
+  const nx = await room({ own: true });
+  await handleChat(nx.line("nova", `!call ${q}`, true), nx.deps);
+  await nx.at(1_000);
+  await handleChat(nx.line("nova", "!call no", true), nx.deps);
+  await nx.at(1_000 + 6 * 60_000);
+  await handleChat(nx.line("nova", "!call will I win the next one?", true), nx.deps);
+  // (the pass lists the open calls every five seconds, so this is its first sight of the new call)
+  await nx.at(1_000 + 6 * 60_000 + 6_000);
+  check("...and a call opened minutes after the last result is looked at at its first pass, with no wait", nx.ownAsked.length === 2 && says(nx).length === 2, nx.said.join(" | "));
+  const np2 = await room({ own: true });
+  await handleChat(np2.line("nova", `!call repeat ${q}`, true), np2.deps);
+  await np2.at(1_000);
+  await handleChat(np2.line("nova", "!call yes", true), np2.deps);
+  np2.noPicture(99);
+  for (let t = 7_000; t <= 1_000 + ODDIE_CALL_WITHIN_MS + 5_000; t += 1_000) await np2.at(t);
+  check("...the wait takes none of its tries, and past forty-five seconds it still gets none",
+    np2.counts().grabs === 1 + ODDIE_CALL_TRIES && np2.ownAsked.length === 1, JSON.stringify(np2.counts()));
 
   // The server's own source: on unless ODDIE_CALL says off, and off leaves the settling as it was.
   const keyBefore = process.env.INFERENCE_API_KEY, switchBefore = process.env.ODDIE_CALL;

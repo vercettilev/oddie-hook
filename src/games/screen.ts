@@ -422,6 +422,20 @@ const TEAM_PLACED_QUOTED = /\bteam\s+placed\s+(\d{1,3})\s+out\s+of\s+\d{1,3}\b/i
 const DEATH_WINDOW = String.raw`\s+(?:in|within)\s+(?:the\s+)?(?:next\s+)?(\d{1,3})\s*-?\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)`;
 const DIE_CALL = new RegExp(`${CALL_OPEN}${CALL_NAME}\\s+(?:dies?|get(?:s)?\\s+(?:killed|wasted)|be\\s+killed)(?:\\s+(?:in\\s+)?(?:this|that|the|next|the\\s+next)\\s+(?:mission|game|match|round|fight|heist|chase|race|level)|${DEATH_WINDOW})?\\s*[?!.]*\\s*$`, "i");
 const WASTED_QUOTED = /^wasted\b/i;
+/* A FAILED MISSION IS NOT A DEATH (30 Nov, IsaacBeast's GTA 6, call 57). The
+   second round of "will IsaacBeast die in the next 15 minutes?" was settled
+   YES ninety seconds in, on a red screen reading "FAILED / THE CONVOY GOT
+   AWAY": the mission was lost, nobody died. The reader answered a sure YES
+   and quoted it ("FAILED screen displayed on game"), and the frame beside it
+   agreed ("Failed screen displayed in center of ga..."), so the call closed
+   and chat was told he had died. A game's own death screen says so: GTA's
+   "wasted" a minute earlier settled the first round as it should. So on a
+   death call about the streamer, a YES whose evidence quotes a failed mission
+   or an arrest ("busted") and no death is no reading at all. Where the
+   mission failed because the player died, the death screen comes first, or
+   the evidence says so ("MISSION FAILED: Jason died"), and that still counts. */
+const NOT_A_DEATH_QUOTED = /\b(?:fail(?:ed|ure|s)?|busted|arrested)\b/i;
+const DEATH_QUOTED = /\b(?:wasted|die[sd]?|dead|death|killed|slain)\b/i;
 /** The longest a death call's own length may be. Past it the call is the room's, as any other. */
 export const DEATH_WINDOW_MAX_MIN = 120;
 /** A death call with its own length ("will I die in the next 10 min?"), in minutes; null for
@@ -444,7 +458,10 @@ function namesStreamer(who: string, streamer: string): boolean {
 export function quotedResult(question: string, streamer: string, r: ScreenReading): ScreenReading {
   if (CALL_NEGATED.test(question)) return r;
   const dies = DIE_CALL.exec(question)?.[1];
-  if (dies && namesStreamer(dies, streamer) && WASTED_QUOTED.test(r.seen)) return { ...r, answer: "yes", sure: 0.95 };
+  if (dies && namesStreamer(dies, streamer)) {
+    if (WASTED_QUOTED.test(r.seen)) return { ...r, answer: "yes", sure: 0.95 };
+    if (r.answer === "yes" && NOT_A_DEATH_QUOTED.test(r.seen) && !DEATH_QUOTED.test(r.seen)) return { ...r, answer: "unclear" };
+  }
   const who = WIN_CALL.exec(question)?.[1];
   if (!who || !namesStreamer(who, streamer)) return r;
   const place = PLACE_QUOTED.exec(r.seen);
