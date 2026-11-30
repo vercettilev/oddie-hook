@@ -208,6 +208,8 @@ const gameAt = new Map<string, { at: number; game: string | null }>();
 const ownTries = new Map<string, number>();
 /** Whether each new call opened soon after the channel's last result: asked of the store once a call. */
 const ownSoon = new Map<string, boolean>();
+/** When a moment was last kept of each call (keepMomentOf). */
+const momentAt = new Map<string, number>();
 let channelsAt = 0;
 let channelInfo = new Map<string, { name: string; matchCalls: boolean }>();
 let outageUntil = 0;
@@ -218,7 +220,7 @@ let listedAt = 0;
 /** Test seam. */
 export function _resetScreens(): void {
   looks.clear(); handed.clear(); spent.clear(); liveAt.clear(); gameAt.clear(); ownTries.clear(); ownSoon.clear(); channelInfo = new Map(); channelsAt = 0; outageUntil = 0;
-  alertedAt.clear(); listed = []; listedAt = 0;
+  alertedAt.clear(); listed = []; listedAt = 0; momentAt.clear();
 }
 
 const keyOf = (c: { platform: string; channelId: string }) => `${c.platform}:${c.channelId}`;
@@ -484,6 +486,39 @@ async function soonAfterResult(deps: LiveDeps, call: LiveCall): Promise<boolean>
   return last !== undefined && call.openedAt - last < SCREEN_LINGER_MS;
 }
 
+/*
+ * EVERY MINUTE IT WATCHES IS KEPT (Lev, 30 Nov: "gitgide öğrenen ve iyileşen
+ * ... gitgide kıymetli bir moat'a dönüşen bir data"). The screen reads an open
+ * room call every few seconds to settle it. One of those looks a minute is
+ * kept (src/store/live.ts keepMoment): the stream's category, what the reader
+ * said of the picture, and the picture made smaller (ScreenSource.shrink).
+ * When the call gets its result each kept look is a moment of a live stream
+ * labeled by what happened next and how long after (labeledMoments): what the
+ * next learning is trained and measured on, and what a new reader is tried on
+ * before it makes a single call. Every stream connected adds to it, and no one
+ * else has it. No model is asked anything more for it: the look was made to
+ * settle the call. Keeping it never holds up or breaks the look.
+ * ODDIE_MOMENTS=off keeps none.
+ */
+export const MOMENT_EVERY_MS = 60_000;
+export const momentsOn = (): boolean => !/^(off|0|false|no)$/i.test(process.env.ODDIE_MOMENTS ?? "");
+
+async function keepMomentOf(deps: LiveDeps, source: NonNullable<LiveDeps["screen"]>, call: LiveCall, jpeg: Buffer,
+  read: { answer: string; sure: number; seen: string } | null, now: number): Promise<void> {
+  if (!deps.store.keepMoment || !momentsOn()) return;
+  const last = momentAt.get(call.id);
+  if (last !== undefined && now - last < MOMENT_EVERY_MS) return;
+  if (momentAt.size > 5_000) for (const [id, t] of momentAt) if (now - t > 3_600_000) momentAt.delete(id);
+  momentAt.set(call.id, now);
+  try {
+    const pic = source.shrink ? await source.shrink(jpeg) : jpeg;
+    await deps.store.keepMoment(call.id, now, { answer: read?.answer ?? null, sure: read?.sure ?? null, seen: read?.seen ?? null }, pic,
+      gameAt.get(keyOf(call))?.game ?? null);
+  } catch (e) {
+    deps.log("screen: moment not kept", { platform: call.platform, channel: call.channelId, id: call.id, err: (e as Error).message.slice(0, 200) });
+  }
+}
+
 /** One look at one call: true when it settled the call. */
 async function lookOnce(deps: LiveDeps, source: NonNullable<LiveDeps["screen"]>, call: LiveCall, name: string, now: number): Promise<boolean> {
   const l = looks.get(call.id);
@@ -504,6 +539,7 @@ async function lookOnce(deps: LiveDeps, source: NonNullable<LiveDeps["screen"]>,
     // A death call with its own length is never NO off the screen: only its end says that (watchScreens).
     const r = read && read.answer === "no" && deathWindowOf(call.question, name) !== null ? { ...read, answer: "unclear" as const } : read;
     deps.log("screen read", { platform: call.platform, channel: call.channelId, id: call.id, answer: r?.answer ?? null, sure: r?.sure ?? null, seen: r?.seen ?? null });
+    await keepMomentOf(deps, source, call, jpeg, read, now);
     // An event call is settled on the event's own page, never on one game's
     // result, however sure the answer beside it (src/games/screen.ts).
     if (!r || r.answer === "unclear" || r.sure < SCREEN_SURE) { l.clear = true; l.nextAt = now + everyOf(call); return false; }

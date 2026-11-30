@@ -2,10 +2,11 @@
 // Every call with a result that oddie made a call of its own on: how many it called right,
 // those whose reader was handed a record (29-30 Nov) apart from the rest, by how sure oddie
 // said it was, beside the room wherever the room took a side, and since 30 Nov the reader's
-// own call beside what oddie said after what it learned (src/live/oddieLearn.ts).
+// own call beside what oddie said after what it learned (src/live/oddieLearn.ts), game by
+// game over time (learningCurve), and how much has been kept to learn from (momentStats).
 // No writes. Run against the live store with: railway run -- npx tsx scripts/peek-oddie.ts
-import { settledCalls } from "../src/store/live.js";
-import { oddieScore, questionKey } from "../src/live/oddieRecord.js";
+import { momentStats, settledCalls } from "../src/store/live.js";
+import { learningCurve, oddieScore, questionKey } from "../src/live/oddieRecord.js";
 
 const past = await settledCalls({ limit: 5000 });
 const s = oddieScore(past);
@@ -26,6 +27,19 @@ console.log(l.calls
   ? `with the reader's own chance kept (${l.calls} calls): the reader alone right ${l.readerRight}, oddie right ${l.right};`
     + ` Brier ${l.readerBrier.toFixed(3)} alone, ${l.brier.toFixed(3)} said (lower is better); turned the reader's side ${l.turned} times, right ${l.turnedRight}`
   : "with the reader's own chance kept: no such call yet");
+console.log("\ngame by game, in runs of 25 calls, oldest first (reader alone -> what oddie said; Brier lower is better):");
+const pct = (a: number, n: number) => `${Math.round((a / Math.max(1, n)) * 100)}%`;
+for (const g of learningCurve(past, 25)) {
+  console.log(`  ${g.game}`);
+  for (const r of g.runs) {
+    console.log(`    ${new Date(r.from).toISOString().slice(0, 10)}..${new Date(r.to).toISOString().slice(0, 10)} ${String(r.calls).padStart(3)} calls:`
+      + ` right ${pct(r.readerRight, r.calls)} -> ${pct(r.right, r.calls)}, Brier ${r.readerBrier.toFixed(3)} -> ${r.brier.toFixed(3)}`);
+  }
+}
+const m = await momentStats();
+console.log(`\nkept to learn from: ${m.moments} moments of live streams (${m.labeled} with their result), ${m.pictures} pictures`
+  + ` (${(m.pictureBytes / 1e6).toFixed(1)} MB), from ${m.channels} streams`);
+for (const g of m.games) console.log(`  ${g.game || "no category"}: ${g.moments} moments, ${g.labeled} with their result`);
 console.log("\nthe last 20 of its calls, newest first:");
 for (const p of past.filter((x) => x.oddie !== null).slice(0, 20)) {
   const chances = p.read !== null ? ` read ${p.read.toFixed(2)}${p.learned !== null ? ` learned ${p.learned.toFixed(2)}` : ""}` : "";

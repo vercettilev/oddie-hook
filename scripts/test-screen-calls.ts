@@ -7,13 +7,13 @@
 // Run with: npm run test-screen-calls
 
 import { handleChat, lockDue, parseCommand, LIVE_COPY, _resetLive, type ChatMessage, type LiveDeps } from "../src/live/calls.js";
-import { callFrame, keepOddieCall, liveStore, oddieFrame, recentCalls, saveChannel, saveOddieFrame, settledCalls, _resetLiveStore } from "../src/store/live.js";
-import { oddieScore, questionKey, recordFor, recordWhy, RECORD_HERE_MAX, RECORD_SAY_ELSEWHERE_MIN, RECORD_SAY_MIN, type OddieRecord, type PastCall } from "../src/live/oddieRecord.js";
+import { callFrame, keepMoment, keepOddieCall, labeledMoments, liveStore, momentStats, oddieFrame, recentCalls, saveChannel, saveOddieFrame, settledCalls, _resetLiveStore, _setMomentCap, MOMENT_FRAMES_MB } from "../src/store/live.js";
+import { learningCurve, oddieScore, questionKey, recordFor, recordWhy, RECORD_HERE_MAX, RECORD_SAY_ELSEWHERE_MIN, RECORD_SAY_MIN, type OddieRecord, type PastCall } from "../src/live/oddieRecord.js";
 import { chanceOf, features, learnFor, oddieDecides, GUARD_CALLS, GUARD_MIN, GUARD_SURE } from "../src/live/oddieLearn.js";
-import { NOT_A_GAME, SCREEN_AFTER_RESULT_MS, SCREEN_DEATH_GRACE_MS, SCREEN_IDLE_MS, SCREEN_WINDOW_SLACK_MS, watchScreens, _resetScreens, SCREEN_AGREE_MS, SCREEN_GRACE_MS, SCREEN_EVERY_MS, SCREEN_CONFIRM_MS, SCREEN_MAX_AGE_MS, SCREEN_TICK_MS, SCREEN_EVENT_EVERY_MS, SCREEN_EVENT_MAX_AGE_MS, SCREEN_PER_HOUR, SCREEN_OUTAGE_MS, SCREEN_ALERT_GAP_MS, SCREEN_OPS_COPY, SCREEN_X_EVERY_MS, SCREEN_X_PER_HOUR, ODDIE_CALL_AFTER_RESULT_MS, ODDIE_CALL_TRIES, ODDIE_CALL_WITHIN_MS } from "../src/live/screenCalls.js";
+import { NOT_A_GAME, SCREEN_AFTER_RESULT_MS, SCREEN_DEATH_GRACE_MS, SCREEN_IDLE_MS, SCREEN_WINDOW_SLACK_MS, watchScreens, _resetScreens, SCREEN_AGREE_MS, SCREEN_GRACE_MS, SCREEN_EVERY_MS, SCREEN_CONFIRM_MS, SCREEN_MAX_AGE_MS, SCREEN_TICK_MS, SCREEN_EVENT_EVERY_MS, SCREEN_EVENT_MAX_AGE_MS, SCREEN_PER_HOUR, SCREEN_OUTAGE_MS, SCREEN_ALERT_GAP_MS, SCREEN_OPS_COPY, SCREEN_X_EVERY_MS, SCREEN_X_PER_HOUR, ODDIE_CALL_AFTER_RESULT_MS, ODDIE_CALL_TRIES, ODDIE_CALL_WITHIN_MS, MOMENT_EVERY_MS } from "../src/live/screenCalls.js";
 import { recordScreenSpend, _resetScreenBudget } from "../src/games/screenBudget.js";
-import { askScreen, callScope, cleanSeen, cleanWhy, deathWindowOf, fetchPicture, parsePick, parseScreen, parseStat, pickPrompt, pickScreen, quotedResult, PICK_MODEL, roundNotMatch, screenPrompt, screenSource, statRule, winnerDecides, SCREEN_FRAME_WIDTH, WHY_MAX_CHARS, WHY_MAX_WORDS, type ScreenPick, type ScreenReading, type ScreenSource } from "../src/games/screen.js";
-import { decodeFrame, grabFrame, nearFrames } from "../src/games/frames.js";
+import { askScreen, callScope, cleanSeen, cleanWhy, deathWindowOf, fetchPicture, parsePick, parseScreen, parseStat, pickPrompt, pickScreen, quotedResult, shrinkFrame, PICK_MODEL, roundNotMatch, screenPrompt, screenSource, statRule, winnerDecides, SCREEN_FRAME_WIDTH, WHY_MAX_CHARS, WHY_MAX_WORDS, type ScreenPick, type ScreenReading, type ScreenSource } from "../src/games/screen.js";
+import { decodeFrame, grabFrame, nearFrames, _setFfmpeg } from "../src/games/frames.js";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -71,7 +71,8 @@ console.log("what the reader says");
 }
 
 const T0 = Date.UTC(2026, 9, 16, 12, 0, 0);
-async function room(over: { live?: boolean; matchCalls?: boolean; strong?: boolean; near?: boolean; x?: boolean; game?: string | null; own?: boolean } = {}) {
+async function room(over: { live?: boolean; matchCalls?: boolean; strong?: boolean; near?: boolean; x?: boolean; game?: string | null; own?: boolean;
+  shrink?: (jpeg: Buffer) => Promise<Buffer | null> } = {}) {
   _resetLiveStore(); _resetLive(); _resetScreens();
   // On X every picture differs unless a test hands out the same one twice.
   const platform = over.x ? "x" : "kick", channelId = over.x ? "200" : "100";
@@ -98,6 +99,7 @@ async function room(over: { live?: boolean; matchCalls?: boolean; strong?: boole
       confirm: async () => { confirms++; const r = strong.shift(); if (r instanceof Error) throw r; return r ?? { answer: "unclear", sure: 0, seen: "" }; },
     }),
     ...(over.near ? { near: async () => [Buffer.from("a second on"), Buffer.from("a second before")] } : {}),
+    ...(over.shrink ? { shrink: over.shrink } : {}),
     ...(over.own ? { pick: async (...a: [Buffer, string, string, string | null]) => {
       const [, q, name, game] = a;
       ownAsked.push({ q, name, game, handed: a.length });
@@ -982,6 +984,14 @@ console.log("\nTwitch and Kick pictures are read full size");
   else {
     check("a stream frame for the screen is decoded at full size", width(await decodeFrame(seg, ff, SCREEN_FRAME_WIDTH)) === 1280);
     check("...while the match reader keeps its small one", width(await decodeFrame(seg, ff)) === 640);
+    const full = await decodeFrame(seg, ff, SCREEN_FRAME_WIDTH);
+    _setFfmpeg(ff);
+    const kept = full ? await shrinkFrame(full) : null;
+    _setFfmpeg(null);
+    const noFfmpeg = full ? await shrinkFrame(full) : Buffer.alloc(0);
+    _setFfmpeg(undefined);
+    check("a moment's picture is kept as wide as the match reader's, from the full one, and none without ffmpeg",
+      width(kept) === 640 && kept !== null && full !== null && kept.length < full.length && noFfmpeg === null, `${kept?.length} of ${full?.length}`);
   }
 
   // An fMP4 stream, the way renyan's Twitch VODs came (5 Nov): served here
@@ -1590,6 +1600,118 @@ Take a side, yes or no, even when the picture says little: a call from the scene
   const page = readFileSync("public/settles.html", "utf8");
   check("the page on how oddie settles says its own call learns game by game, and has no say in the result",
     page.includes("It learns game by game.") && page.includes("Its call has no say in the result.") && !page.includes("with that record in hand"));
+}
+
+console.log("\nevery minute it watches is kept as a lesson (Lev, 30 Nov: data that turns into a moat)");
+{
+  const gta = "Grand Theft Auto VI";
+  const q = "will I win this match?";
+  const r = await room({ game: gta });
+  await handleChat(r.line("nova", `!call ${q}`, true), r.deps);
+  // Two and a half minutes of looks, every few seconds, nothing decided.
+  for (let t = SCREEN_GRACE_MS; t <= SCREEN_GRACE_MS + 150_000; t += SCREEN_EVERY_MS) {
+    r.readings.push({ answer: "unclear", sure: 0.3, seen: `round ${t / 1000}` });
+    await r.at(t);
+  }
+  const s1 = await momentStats();
+  check("while a call is open, one look a minute is kept: the picture, what the reader saw, and the stream's category",
+    s1.moments === 3 && s1.pictures === 3 && s1.labeled === 0 && s1.channels === 1 && s1.games.length === 1 && s1.games[0].game === gta
+    && MOMENT_EVERY_MS === 60_000 && r.counts().asks === 38, JSON.stringify({ s1, asks: r.counts().asks }));
+  check("...none of them a lesson yet: the call has no result", (await labeledMoments({ limit: 10 })).length === 0);
+  await handleChat(r.line("nova", "!call yes", true), r.deps);
+  const lm = await labeledMoments({ limit: 10 });
+  check("when the call gets its result, each is a labeled moment: what happened, and how long after, newest first",
+    lm.length === 3 && lm.every((m) => m.outcome === "yes" && m.question === q && m.game === gta && m.picture && m.settledAt >= m.at && m.platform === "kick")
+    && lm[0].at - lm[2].at === 2 * MOMENT_EVERY_MS && lm[2].at === T0 + SCREEN_GRACE_MS && lm[2].seen === `round ${SCREEN_GRACE_MS / 1000}`
+    && lm[2].answer === "unclear" && lm[2].sure !== null && Math.abs(lm[2].sure - 0.3) < 1e-9,
+    JSON.stringify(lm.map((m) => ({ at: m.at - T0, seen: m.seen }))));
+  check("...read by game, its name in any case, and never another game's",
+    (await labeledMoments({ limit: 10, game: " grand theft auto vi " })).length === 3 && (await labeledMoments({ limit: 10, game: "Fortnite" })).length === 0
+    && (await labeledMoments({ limit: 2 })).length === 2);
+  const s1b = await momentStats();
+  check("...and counted: moments, those with a result, pictures and their size, streams, by game",
+    s1b.labeled === 3 && s1b.pictureBytes === 3 * Buffer.from("jpeg").length && s1b.games[0].labeled === 3, JSON.stringify(s1b));
+
+  // Switched off: nothing is kept, and the call settles as ever.
+  const off = await room({ game: gta });
+  const was = process.env.ODDIE_MOMENTS;
+  process.env.ODDIE_MOMENTS = "off";
+  await handleChat(off.line("nova", `!call ${q}`, true), off.deps);
+  off.readings.push(unclear, yes(), yes());
+  await off.at(SCREEN_GRACE_MS);
+  await off.at(SCREEN_GRACE_MS + SCREEN_EVERY_MS);
+  const settledOff = await off.at(SCREEN_GRACE_MS + SCREEN_EVERY_MS + SCREEN_CONFIRM_MS);
+  if (was === undefined) delete process.env.ODDIE_MOMENTS; else process.env.ODDIE_MOMENTS = was;
+  check("ODDIE_MOMENTS=off keeps none, and the call settles from the screen as ever",
+    (await momentStats()).moments === 0 && settledOff === 1 && (await off.unsettled()).length === 0);
+
+  // A store that cannot keep it: the look goes on.
+  const bad = await room({ game: gta });
+  const logged: string[] = [];
+  bad.deps.log = (line) => { logged.push(line); };
+  bad.deps.store = { ...liveStore, keepMoment: async () => { throw new Error("disk full"); } };
+  await handleChat(bad.line("nova", `!call ${q}`, true), bad.deps);
+  bad.readings.push(unclear, yes(), yes());
+  await bad.at(SCREEN_GRACE_MS);
+  await bad.at(SCREEN_GRACE_MS + SCREEN_EVERY_MS);
+  const settledBad = await bad.at(SCREEN_GRACE_MS + SCREEN_EVERY_MS + SCREEN_CONFIRM_MS);
+  check("a moment that cannot be kept never holds up the call: it settles from the screen as ever, and the log says why",
+    settledBad === 1 && (await bad.unsettled()).length === 0 && logged.includes("screen: moment not kept"), logged.join(" | "));
+
+  // The picture is kept made smaller, where it can be.
+  const small = await room({ game: gta, shrink: async (j) => Buffer.from(`small ${j.toString()}`) });
+  await handleChat(small.line("nova", `!call ${q}`, true), small.deps);
+  await small.at(SCREEN_GRACE_MS);
+  const s2 = await momentStats();
+  check("the picture is kept made smaller", s2.moments === 1 && s2.pictures === 1 && s2.pictureBytes === Buffer.from("small jpeg").length, JSON.stringify(s2));
+  const none = await room({ game: gta, shrink: async () => null });
+  await handleChat(none.line("nova", `!call ${q}`, true), none.deps);
+  await none.at(SCREEN_GRACE_MS);
+  const s3 = await momentStats();
+  check("...and one that cannot be made smaller is not kept, while what was seen is", s3.moments === 1 && s3.pictures === 0, JSON.stringify(s3));
+
+  // Past the cap the oldest pictures go, and what was seen stays.
+  const capped = await room({ game: gta });
+  _setMomentCap(2 * Buffer.from("jpeg").length);
+  await handleChat(capped.line("nova", `!call ${q}`, true), capped.deps);
+  for (let k = 0; k < 3; k++) await capped.at(SCREEN_GRACE_MS + k * MOMENT_EVERY_MS);
+  _setMomentCap(null);
+  await handleChat(capped.line("nova", "!call no", true), capped.deps);
+  const lc = await labeledMoments({ limit: 10 });
+  check("past the cap the oldest pictures are let go, newest kept, and what was seen with them stays",
+    lc.length === 3 && lc[0].picture && lc[1].picture && !lc[2].picture && lc.every((m) => m.outcome === "no") && (await momentStats()).pictures === 2
+    && MOMENT_FRAMES_MB === 300, JSON.stringify(lc.map((m) => m.picture)));
+  check("only a call the store has keeps a moment",
+    await keepMoment("999999", T0, { answer: null, sure: null, seen: null }, Buffer.from("x"), null).then(async () => (await momentStats()).moments === 3)
+    && await keepMoment("not-a-call", T0, { answer: null, sure: null, seen: null }, null, null).then(async () => (await momentStats()).moments === 3));
+  // A canceled call has no result: its moments teach nothing.
+  const gone = await room({ game: gta });
+  await handleChat(gone.line("nova", `!call ${q}`, true), gone.deps);
+  await gone.at(SCREEN_GRACE_MS);
+  await handleChat(gone.line("nova", "!call cancel", true), gone.deps);
+  const s5 = await momentStats();
+  check("a canceled call's moments are kept but never labeled", s5.moments === 1 && s5.labeled === 0 && (await labeledMoments({ limit: 10 })).length === 0, JSON.stringify(s5));
+
+  // The learning, shown: runs of a game's calls, the reader alone beside what oddie said.
+  let seqC = 0;
+  const made = (game: string | null, at: number, read: number | null, said: "yes" | "no", sure: number, outcome: "yes" | "no"): PastCall => ({
+    id: String(++seqC), platform: "kick", channelId: "100", name: "nova", slug: "nova", question: "will I die in the next 15 minutes?", outcome,
+    openedAt: at, settledAt: at + 60_000, matchId: null, oddie: said, sure, game, model: null, hadRecord: false, read, learned: null, yes: 0, no: 0 });
+  const rows = [
+    made(gta, 4, 0.7, "no", 0.9, "no"), made(gta, 1, 0.7, "yes", 0.7, "no"), made(gta, 3, 0.7, "no", 0.9, "no"), made(gta, 2, 0.7, "yes", 0.7, "no"),
+    made("VALORANT", 5, 0.6, "yes", 0.6, "yes"), made("valorant", 6, 0.4, "no", 0.6, "yes"), made(null, 7, 0.5, "yes", 0.5, "yes"),
+    made(gta, 8, null, "no", 0.9, "no"),
+  ];
+  const curve = learningCurve(rows, 2);
+  const g0 = curve[0];
+  check("the learning curve, game by game: runs of calls oldest first, the reader alone beside what oddie said",
+    curve.length === 3 && g0.game === gta && g0.runs.length === 2
+    && g0.runs[0].calls === 2 && g0.runs[0].readerRight === 0 && g0.runs[0].right === 0 && Math.abs(g0.runs[0].brier - 0.49) < 1e-9 && Math.abs(g0.runs[0].readerBrier - 0.49) < 1e-9
+    && g0.runs[1].right === 2 && g0.runs[1].readerRight === 0 && Math.abs(g0.runs[1].brier - 0.01) < 1e-9 && g0.runs[0].from === 1 && g0.runs[1].to === 4,
+    JSON.stringify(curve));
+  check("...one game however its name is written, no category its own, and a call that kept no reader's chance not on it",
+    curve[1].game === "VALORANT" && curve[1].runs[0].calls === 2 && curve[1].runs[0].readerRight === 1 && curve[2].game === "no category"
+    && curve.reduce((s, g) => s + g.runs.reduce((t, x) => t + x.calls, 0), 0) === 7, JSON.stringify(curve.map((g) => [g.game, g.runs.map((x) => x.calls)])));
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall screen checks passed.");

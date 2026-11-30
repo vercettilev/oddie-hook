@@ -24,7 +24,7 @@
 import { recordScreenSpend, type Usage } from "./screenBudget.js";
 import { authHeaders, inferenceEnabled, messagesUrl, MODEL } from "../inference.js";
 import type { Platform } from "../live/calls.js";
-import { FRAME_MODEL } from "./frames.js";
+import { decodeFrame, ffmpegPath, FRAME_MODEL, FRAME_WIDTH } from "./frames.js";
 
 /** What one picture says about one call's question. */
 export interface ScreenReading {
@@ -55,6 +55,9 @@ export interface ScreenSource {
    *  names one. Null when the reader gave no yes or no. Absent: oddie makes
    *  no call of its own. */
   pick?(jpeg: Buffer, question: string, streamer: string, game: string | null): Promise<ScreenPick | null>;
+  /** The picture made smaller to be kept as a moment (src/live/screenCalls.ts), or null when it
+   *  cannot be. Absent: kept as it was taken. */
+  shrink?(jpeg: Buffer): Promise<Buffer | null>;
 }
 
 /** Oddie's own call on an open question: its side, the model's own 0.5..1,
@@ -709,6 +712,14 @@ export function screenSource(pictures: Partial<Record<Platform, (channelId: stri
       confirm: confirmScreen,
       ...(near ? { near } : {}),
       ...(picks ? { pick: pickScreen } : {}),
+      shrink: shrinkFrame,
     },
   };
+}
+
+/** A picture kept as a moment is made as wide as the frames the game readers are handed
+ *  (src/games/frames.ts FRAME_WIDTH): a quarter of the bytes of the full one. Null without ffmpeg. */
+export async function shrinkFrame(jpeg: Buffer): Promise<Buffer | null> {
+  const ff = ffmpegPath();
+  return ff ? decodeFrame(jpeg, ff, FRAME_WIDTH) : null;
 }

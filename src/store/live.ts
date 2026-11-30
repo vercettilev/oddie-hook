@@ -139,6 +139,23 @@ CREATE TABLE IF NOT EXISTS live_oddie_frame (
   jpeg      bytea NOT NULL,
   at        timestamptz NOT NULL DEFAULT now()
 );
+-- EVERY MINUTE IT WATCHES (Lev, 30 Nov: "gitgide kıymetli bir moat'a dönüşen
+-- data"; src/live/screenCalls.ts keepMomentOf): while a room call is open, one
+-- of the screen's looks a minute, with the stream's category then, what the
+-- reader saw and the picture, made smaller. The call's result labels it: what
+-- happened next, and how long after (labeledMoments). Pictures past
+-- MOMENT_FRAMES_MB in all are let go, oldest first; what was seen stays.
+CREATE TABLE IF NOT EXISTS live_moment (
+  id        bigserial PRIMARY KEY,
+  call_id   bigint NOT NULL REFERENCES live_call(id) ON DELETE CASCADE,
+  at        timestamptz NOT NULL,
+  game      text,
+  answer    text,
+  sure      real,
+  seen      text,
+  jpeg      bytea
+);
+CREATE INDEX IF NOT EXISTS live_moment_call_idx ON live_moment (call_id);
 `;
 
 let ready: Promise<void> | null = null;
@@ -450,6 +467,7 @@ export const liveStore: LiveStore = {
   keepOddie: (callId, pick, why, more) => keepOddieCall(callId, pick, why, more),
   saveOddieFrame: (callId, jpeg) => saveOddieFrame(callId, jpeg),
   settledCalls: (q) => settledCalls(q),
+  keepMoment: (callId, at, reading, jpeg, game) => keepMoment(callId, at, reading, jpeg, game),
   channelName: async (platform, channelId) => { const ch = await channelById(platform, channelId); return ch ? ch.name || ch.slug : null; },
   settledTimes: (platform, channelId, limit) => settledTimes(platform, channelId, limit),
   topCallers: async (platform, channelId, since, limit) =>
@@ -1122,5 +1140,137 @@ export async function callFrame(platform: Platform, channelId: string, callId: s
   return rows[0] ? { jpeg: rows[0].jpeg, seen: rows[0].seen ?? "" } : null;
 }
 
+/** What the screen's reader said of a kept moment's picture, or nothing where it gave no reading. */
+export interface MomentReading { answer: string | null; sure: number | null; seen: string | null }
+
+/** A kept moment with its call's result: what what oddie learns next is trained and measured on. */
+export interface LabeledMoment {
+  id: string; callId: string; platform: Platform; channelId: string; question: string; game: string | null;
+  at: number; answer: string | null; sure: number | null; seen: string | null; picture: boolean;
+  outcome: Side; openedAt: number; settledAt: number;
+}
+
+export interface MomentStats {
+  moments: number; labeled: number; pictures: number; pictureBytes: number; channels: number;
+  games: Array<{ game: string; moments: number; labeled: number }>;
+}
+
+/** The pictures kept with moments, in all, at most this many MB (ODDIE_MOMENT_FRAMES_MB on Railway):
+ *  past it the oldest pictures are let go, and what was seen with them stays. */
+export const MOMENT_FRAMES_MB = Math.max(1, Number(process.env.ODDIE_MOMENT_FRAMES_MB) || 300);
+let momentCap = MOMENT_FRAMES_MB * 1e6;
+/** The cap is held to every this many pictures kept. */
+const MOMENT_TRIM_EVERY = 50;
+let momentsSinceTrim = 0;
+const memMoments: Array<{ id: string; callId: string; at: number; game: string | null; jpeg: Buffer | null } & MomentReading> = [];
+let memMomentSeq = 0;
+/** Test seam: the cap in bytes, or null for MOMENT_FRAMES_MB. */
+export function _setMomentCap(bytes: number | null): void { momentCap = bytes ?? MOMENT_FRAMES_MB * 1e6; }
+
+/** Keeps one look at an open call as a moment to learn from. Only a call the store has. */
+export async function keepMoment(callId: string, at: number, reading: MomentReading, jpeg: Buffer | null, game: string | null): Promise<void> {
+  if (!/^\d{1,18}$/.test(callId) || !Number.isFinite(at)) return;
+  const text = (s: string | null | undefined, max: number) => (typeof s === "string" && s.trim() ? s.trim().slice(0, max) : null);
+  const pic = jpeg && jpeg.length > 0 && jpeg.length <= FRAME_MAX_BYTES ? jpeg : null;
+  const row = {
+    game: text(game, 120), answer: text(reading.answer, 20), seen: text(reading.seen, 120),
+    sure: typeof reading.sure === "number" && Number.isFinite(reading.sure) ? Math.max(0, Math.min(1, reading.sure)) : null,
+  };
+  if (!STORE_PERSISTENT) {
+    if (!memCalls.has(callId)) return;
+    memMoments.push({ id: String(++memMomentSeq), callId, at, ...row, jpeg: pic });
+    // The newest pictures are kept up to the cap, the older ones let go.
+    let total = 0;
+    for (let i = memMoments.length - 1; i >= 0; i--) {
+      const m = memMoments[i];
+      if (!m.jpeg) continue;
+      total += m.jpeg.length;
+      if (total > momentCap) m.jpeg = null;
+    }
+    return;
+  }
+  await schema();
+  await storeDb().query(
+    `INSERT INTO live_moment (call_id, at, game, answer, sure, seen, jpeg) SELECT id, $2, $3, $4, $5, $6, $7 FROM live_call WHERE id = $1`,
+    [callId, new Date(at), row.game, row.answer, row.sure, row.seen, pic]);
+  if (pic && ++momentsSinceTrim >= MOMENT_TRIM_EVERY) {
+    momentsSinceTrim = 0;
+    await storeDb().query(
+      `UPDATE live_moment SET jpeg = NULL WHERE jpeg IS NOT NULL AND id <= (
+         SELECT id FROM (SELECT id, sum(octet_length(jpeg)) OVER (ORDER BY id DESC) AS total FROM live_moment WHERE jpeg IS NOT NULL) t
+          WHERE total > $1 ORDER BY id DESC LIMIT 1)`, [momentCap]);
+  }
+}
+
+/** Kept moments whose call has its result, newest first; any game, or one (its name in any case). */
+export async function labeledMoments(q: { limit: number; game?: string }): Promise<LabeledMoment[]> {
+  const max = Math.max(1, Math.min(20_000, Math.floor(q.limit)));
+  const game = q.game?.trim() ? q.game.trim().toLowerCase() : null;
+  if (!STORE_PERSISTENT) {
+    const out: LabeledMoment[] = [];
+    for (let i = memMoments.length - 1; i >= 0 && out.length < max; i--) {
+      const m = memMoments[i];
+      const c = memCalls.get(m.callId);
+      if (!c || c.settledAt === null || c.canceledAt !== null || c.outcome === null) continue;
+      if (game !== null && m.game?.toLowerCase() !== game) continue;
+      out.push({ id: m.id, callId: m.callId, platform: c.platform, channelId: c.channelId, question: c.question, game: m.game, at: m.at,
+        answer: m.answer, sure: m.sure, seen: m.seen, picture: m.jpeg !== null, outcome: c.outcome, openedAt: c.openedAt, settledAt: c.settledAt });
+    }
+    return out;
+  }
+  await schema();
+  type Row = { id: string; call_id: string; platform: Platform; channel_id: string; question: string; game: string | null; at: Date;
+    answer: string | null; sure: number | null; seen: string | null; picture: boolean; outcome: Side; opened_at: Date; settled_at: Date };
+  const { rows } = await storeDb().query<Row>(
+    `SELECT m.id, m.call_id, c.platform, c.channel_id, c.question, m.game, m.at, m.answer, m.sure, m.seen, (m.jpeg IS NOT NULL) AS picture,
+            c.outcome, c.opened_at, c.settled_at
+       FROM live_moment m JOIN live_call c ON c.id = m.call_id
+      WHERE c.settled_at IS NOT NULL AND c.canceled_at IS NULL AND c.outcome IN ('yes', 'no')
+        AND ($2::text IS NULL OR lower(btrim(m.game)) = $2)
+      ORDER BY m.id DESC LIMIT $1`, [max, game]);
+  return rows.map((r) => ({
+    id: String(r.id), callId: String(r.call_id), platform: r.platform, channelId: r.channel_id, question: r.question, game: r.game,
+    at: new Date(r.at).getTime(), answer: r.answer, sure: typeof r.sure === "number" ? r.sure : null, seen: r.seen, picture: r.picture === true,
+    outcome: r.outcome, openedAt: new Date(r.opened_at).getTime(), settledAt: new Date(r.settled_at).getTime(),
+  }));
+}
+
+/** How much has been kept to learn from: moments, those with a result, pictures and their size, streams, and by game. */
+export async function momentStats(): Promise<MomentStats> {
+  if (!STORE_PERSISTENT) {
+    const labeled = (m: { callId: string }) => { const c = memCalls.get(m.callId); return Boolean(c && c.settledAt !== null && c.canceledAt === null && c.outcome !== null); };
+    const games = new Map<string, { game: string; moments: number; labeled: number }>();
+    for (const m of memMoments) {
+      const g = games.get(m.game ?? "") ?? { game: m.game ?? "", moments: 0, labeled: 0 };
+      g.moments++; if (labeled(m)) g.labeled++;
+      games.set(m.game ?? "", g);
+    }
+    const channels = new Set(memMoments.map((m) => { const c = memCalls.get(m.callId); return c ? ck(c.platform, c.channelId) : ""; }));
+    return {
+      moments: memMoments.length, labeled: memMoments.filter(labeled).length, pictures: memMoments.filter((m) => m.jpeg).length,
+      pictureBytes: memMoments.reduce((s, m) => s + (m.jpeg?.length ?? 0), 0), channels: channels.size,
+      games: [...games.values()].sort((a, b) => b.moments - a.moments),
+    };
+  }
+  await schema();
+  const [all, byGame] = await Promise.all([
+    storeDb().query<{ moments: number; labeled: number; pictures: number; bytes: number; channels: number }>(
+      `SELECT count(*)::int AS moments,
+              count(*) FILTER (WHERE c.settled_at IS NOT NULL AND c.canceled_at IS NULL AND c.outcome IN ('yes', 'no'))::int AS labeled,
+              count(m.jpeg)::int AS pictures, coalesce(sum(octet_length(m.jpeg)), 0)::float8 AS bytes,
+              count(DISTINCT (c.platform, c.channel_id))::int AS channels
+         FROM live_moment m JOIN live_call c ON c.id = m.call_id`),
+    storeDb().query<{ game: string; moments: number; labeled: number }>(
+      `SELECT coalesce(m.game, '') AS game, count(*)::int AS moments,
+              count(*) FILTER (WHERE c.settled_at IS NOT NULL AND c.canceled_at IS NULL AND c.outcome IN ('yes', 'no'))::int AS labeled
+         FROM live_moment m JOIN live_call c ON c.id = m.call_id GROUP BY 1 ORDER BY 2 DESC`),
+  ]);
+  const a = all.rows[0];
+  return { moments: a?.moments ?? 0, labeled: a?.labeled ?? 0, pictures: a?.pictures ?? 0, pictureBytes: a?.bytes ?? 0, channels: a?.channels ?? 0, games: byGame.rows };
+}
+
 /** Test seam. */
-export function _resetLiveStore(): void { memChannels.clear(); memCalls.clear(); memPicks.length = 0; memSeq = 0; memFrames.clear(); memOddieFrames.clear(); memSaid.clear(); memRepeats.clear(); }
+export function _resetLiveStore(): void {
+  memChannels.clear(); memCalls.clear(); memPicks.length = 0; memSeq = 0; memFrames.clear(); memOddieFrames.clear(); memSaid.clear(); memRepeats.clear();
+  memMoments.length = 0; memMomentSeq = 0; momentsSinceTrim = 0;
+}

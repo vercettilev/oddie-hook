@@ -563,6 +563,9 @@ export interface LiveStore {
    *  a call of its own on. `game`: only those made while the stream was in that
    *  category. Absent: its call is the reader's, from the picture alone. */
   settledCalls?(q: { limit: number; channel?: { platform: Platform; channelId: string }; ownOnly?: boolean; game?: string }): Promise<PastCall[]>;
+  /** Keeps one of the screen's looks at an open call as a moment to learn from: what the reader
+   *  said of it, the picture and the stream's category (src/live/screenCalls.ts). Absent: none kept. */
+  keepMoment?(callId: string, at: number, reading: { answer: string | null; sure: number | null; seen: string | null }, jpeg: Buffer | null, game: string | null): Promise<void>;
   /** The channel as its streamer is called, for a result about them (LIVE_COPY.settled). Absent: never named. */
   channelName?(platform: Platform, channelId: string): Promise<string | null>;
   /** When the channel's latest results came in, newest first: where this stream's run of them starts. */

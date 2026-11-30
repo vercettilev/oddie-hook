@@ -230,12 +230,7 @@ export function oddieScore(past: PastCall[]): OddieScore {
     return { from, to, ...count(rows) };
   });
   const sided = made.filter((p) => p.yes !== p.no);
-  // The reader's side is where its chance leans; at an even chance, it is taken to be oddie's.
-  const learnt = made.filter((p) => p.read !== null && p.sure !== null);
-  const y = (p: PastCall) => (p.outcome === "yes" ? 1 : 0);
-  const readSide = (p: PastCall) => (p.read! > 0.5 ? "yes" : p.read! < 0.5 ? "no" : p.oddie);
-  const saidChance = (p: PastCall) => (p.oddie === "yes" ? p.sure! : 1 - p.sure!);
-  const mean = (f: (p: PastCall) => number) => (learnt.length ? learnt.reduce((s, p) => s + f(p), 0) / learnt.length : 0);
+  const learnt = made.filter(learntCall);
   const turned = learnt.filter((p) => readSide(p) !== p.oddie);
   return {
     ...count(made),
@@ -244,10 +239,54 @@ export function oddieScore(past: PastCall[]): OddieScore {
     bySure,
     againstChat: { calls: sided.length, oddieRight: sided.filter((p) => p.oddie === p.outcome).length,
       chatRight: sided.filter((p) => (p.yes > p.no ? "yes" : "no") === p.outcome).length },
-    learning: {
-      calls: learnt.length, readerRight: learnt.filter((p) => readSide(p) === p.outcome).length, right: learnt.filter((p) => p.oddie === p.outcome).length,
-      readerBrier: mean((p) => (p.read! - y(p)) ** 2), brier: mean((p) => (saidChance(p) - y(p)) ** 2),
-      turned: turned.length, turnedRight: turned.filter((p) => p.oddie === p.outcome).length,
-    },
+    learning: { ...beside(learnt), turned: turned.length, turnedRight: turned.filter((p) => p.oddie === p.outcome).length },
   };
+}
+
+// The reader's own call beside what oddie said, on calls that kept both (since 30 Nov). The reader's
+// side is where its chance leans; at an even chance, it is taken to be oddie's.
+const learntCall = (p: PastCall) => p.oddie !== null && p.read !== null && p.sure !== null;
+const yesOf = (p: PastCall) => (p.outcome === "yes" ? 1 : 0);
+const readSide = (p: PastCall) => (p.read! > 0.5 ? "yes" : p.read! < 0.5 ? "no" : p.oddie);
+const saidChance = (p: PastCall) => (p.oddie === "yes" ? p.sure! : 1 - p.sure!);
+function beside(rows: PastCall[]): { calls: number; readerRight: number; right: number; readerBrier: number; brier: number } {
+  const mean = (f: (p: PastCall) => number) => (rows.length ? rows.reduce((s, p) => s + f(p), 0) / rows.length : 0);
+  return {
+    calls: rows.length, readerRight: rows.filter((p) => readSide(p) === p.outcome).length, right: rows.filter((p) => p.oddie === p.outcome).length,
+    readerBrier: mean((p) => (p.read! - yesOf(p)) ** 2), brier: mean((p) => (saidChance(p) - yesOf(p)) ** 2),
+  };
+}
+
+/** One run of a game's calls on the learning curve. */
+export interface CurveRun { from: number; to: number; calls: number; readerRight: number; right: number; readerBrier: number; brier: number }
+
+/**
+ * THE LEARNING, SHOWN (Lev, 30 Nov: "gitgide precise"). Oddie's calls in each
+ * game that kept the reader's own chance, oldest first, in runs of `size`: how
+ * often the reader alone and oddie were right, and how far off each was
+ * (Brier: lower is better). Where there is something to learn, oddie's line
+ * pulls away from the reader's run by run; where there is not, the two stay
+ * together. Games by how many calls they have, most first; a stream with no
+ * category is "no category".
+ */
+export function learningCurve(past: PastCall[], size = 25): Array<{ game: string; runs: CurveRun[] }> {
+  const by = new Map<string, { game: string; rows: PastCall[] }>();
+  for (const p of past.filter(learntCall)) {
+    const key = (p.game ?? "").trim().toLowerCase();
+    const g = by.get(key) ?? { game: p.game?.trim() || "no category", rows: [] };
+    g.rows.push(p);
+    by.set(key, g);
+  }
+  const step = Math.max(1, Math.floor(size));
+  return [...by.values()]
+    .map(({ game, rows }) => {
+      rows.sort((a, b) => a.openedAt - b.openedAt || Number(a.id) - Number(b.id));
+      const runs: CurveRun[] = [];
+      for (let i = 0; i < rows.length; i += step) {
+        const run = rows.slice(i, i + step);
+        runs.push({ from: run[0].openedAt, to: run[run.length - 1].openedAt, ...beside(run) });
+      }
+      return { game, runs };
+    })
+    .sort((a, b) => b.runs.reduce((s, r) => s + r.calls, 0) - a.runs.reduce((s, r) => s + r.calls, 0));
 }
