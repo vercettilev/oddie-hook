@@ -15,7 +15,7 @@
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { storeDb, storeSchema, STORE_PERSISTENT } from "./markets.js";
-import { pointsAt, weekStart, type CallerRecord, type LiveCall, type LiveStore, type OddieCall, type OddieMore, type Platform, type Repeat, type Side, type Tally, type Winner } from "../live/calls.js";
+import { pointsAt, weekStart, type CallerRecord, type LiveCall, type LiveStore, type OddieCall, type OddieMore, type Platform, type PracticeOpen, type Repeat, type Side, type Tally, type Winner } from "../live/calls.js";
 import type { PastCall } from "../live/oddieRecord.js";
 
 const DDL = `
@@ -156,6 +156,29 @@ CREATE TABLE IF NOT EXISTS live_moment (
   jpeg      bytea
 );
 CREATE INDEX IF NOT EXISTS live_moment_call_idx ON live_moment (call_id);
+
+-- ODDIE'S SILENT PRACTICE (src/live/practice.ts, 1 Dec 2026): the calls it
+-- makes on its own on a connected stream, never said anywhere. Apart from
+-- live_call on purpose: no page, standing, digest or chat line reads this
+-- table; only oddie's learning does (src/live/screenCalls.ts learningPast).
+CREATE TABLE IF NOT EXISTS practice_call (
+  id           bigserial PRIMARY KEY,
+  platform     text NOT NULL,
+  channel_id   text NOT NULL,
+  game         text NOT NULL,
+  question     text NOT NULL,
+  opened_at    timestamptz NOT NULL,
+  settled_at   timestamptz,
+  canceled_at  timestamptz,
+  outcome      text CHECK (outcome IN ('yes','no')),
+  pick         text CHECK (pick IN ('yes','no')),
+  sure         real,
+  read         real,
+  learned      real,
+  model        text
+);
+CREATE INDEX IF NOT EXISTS practice_call_game_idx ON practice_call (lower(btrim(game)), settled_at DESC) WHERE outcome IS NOT NULL;
+CREATE INDEX IF NOT EXISTS practice_call_channel_idx ON practice_call (platform, channel_id, settled_at DESC) WHERE outcome IS NOT NULL;
 `;
 
 let ready: Promise<void> | null = null;
@@ -468,6 +491,10 @@ export const liveStore: LiveStore = {
   saveOddieFrame: (callId, jpeg) => saveOddieFrame(callId, jpeg),
   settledCalls: (q) => settledCalls(q),
   keepMoment: (callId, at, reading, jpeg, game) => keepMoment(callId, at, reading, jpeg, game),
+  openPractice: (c) => openPractice(c),
+  settlePractice: (id, outcome, at) => settlePractice(id, outcome, at),
+  cancelPractice: (id, at) => cancelPractice(id, at),
+  practiceCalls: (q) => practiceCalls(q),
   channelName: async (platform, channelId) => { const ch = await channelById(platform, channelId); return ch ? ch.name || ch.slug : null; },
   settledTimes: (platform, channelId, limit) => settledTimes(platform, channelId, limit),
   topCallers: async (platform, channelId, since, limit) =>
@@ -1269,8 +1296,103 @@ export async function momentStats(): Promise<MomentStats> {
   return { moments: a?.moments ?? 0, labeled: a?.labeled ?? 0, pictures: a?.pictures ?? 0, pictureBytes: a?.bytes ?? 0, channels: a?.channels ?? 0, games: byGame.rows };
 }
 
+/* ------------------------------------------------------------- practice -- */
+
+type MemPractice = PracticeOpen & { id: string; settledAt: number | null; canceledAt: number | null; outcome: Side | null };
+const memPractice: MemPractice[] = [];
+let memPracticeSeq = 0;
+/** A practice call's id as the learning sees it: never the same as a live call's. */
+export const PRACTICE_ID = /^p(\d{1,18})$/;
+const chance = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : null);
+
+/** Keeps a practice call that just opened; its id ("p" and a number). */
+export async function openPractice(c: PracticeOpen): Promise<string> {
+  const row = { ...c, game: c.game.trim().slice(0, 120), question: c.question.trim().slice(0, 300), sure: chance(c.sure), read: chance(c.read), learned: chance(c.learned),
+    pick: c.pick === "yes" || c.pick === "no" ? c.pick : null, model: c.model?.slice(0, 80) ?? null };
+  if (!STORE_PERSISTENT) {
+    const id = `p${++memPracticeSeq}`;
+    memPractice.push({ ...row, id, settledAt: null, canceledAt: null, outcome: null });
+    return id;
+  }
+  await schema();
+  const { rows } = await storeDb().query<{ id: string }>(
+    `INSERT INTO practice_call (platform, channel_id, game, question, opened_at, pick, sure, read, learned, model)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+    [row.platform, row.channelId, row.game, row.question, new Date(row.openedAt), row.pick, row.sure, row.read, row.learned, row.model]);
+  return `p${rows[0].id}`;
+}
+
+/** Its result, once: true when this was the one that settled it. */
+export async function settlePractice(id: string, outcome: Side, at: number): Promise<boolean> {
+  const m = PRACTICE_ID.exec(id);
+  if (!m || (outcome !== "yes" && outcome !== "no")) return false;
+  if (!STORE_PERSISTENT) {
+    const c = memPractice.find((x) => x.id === id);
+    if (!c || c.settledAt !== null || c.canceledAt !== null) return false;
+    c.settledAt = at; c.outcome = outcome;
+    return true;
+  }
+  await schema();
+  const r = await storeDb().query(`UPDATE practice_call SET settled_at = $2, outcome = $3 WHERE id = $1 AND settled_at IS NULL AND canceled_at IS NULL`,
+    [m[1], new Date(at), outcome]);
+  return (r.rowCount ?? 0) > 0;
+}
+
+/** No result to be had (the stream left the game, a round went unread): it is dropped from what is learned. */
+export async function cancelPractice(id: string, at: number): Promise<boolean> {
+  const m = PRACTICE_ID.exec(id);
+  if (!m) return false;
+  if (!STORE_PERSISTENT) {
+    const c = memPractice.find((x) => x.id === id);
+    if (!c || c.settledAt !== null || c.canceledAt !== null) return false;
+    c.canceledAt = at;
+    return true;
+  }
+  await schema();
+  const r = await storeDb().query(`UPDATE practice_call SET canceled_at = $2 WHERE id = $1 AND settled_at IS NULL AND canceled_at IS NULL`, [m[1], new Date(at)]);
+  return (r.rowCount ?? 0) > 0;
+}
+
+/** Practice calls with their result, newest first, as the learning reads past calls (PastCall):
+ *  any game or one (its name in any case), any channel or one. */
+export async function practiceCalls(q: { limit: number; channel?: { platform: Platform; channelId: string }; game?: string }): Promise<PastCall[]> {
+  const max = Math.max(1, Math.min(5000, Math.floor(q.limit)));
+  const game = q.game?.trim() ? q.game.trim().toLowerCase() : null;
+  const past = (c: MemPractice | { id: string; platform: Platform; channelId: string; question: string; outcome: Side; openedAt: number; settledAt: number;
+    pick: Side | null; sure: number | null; game: string; model: string | null; read: number | null; learned: number | null }, name: string | null, slug: string | null): PastCall => ({
+    id: c.id, platform: c.platform, channelId: c.channelId, name, slug, question: c.question, outcome: c.outcome as Side,
+    openedAt: c.openedAt, settledAt: c.settledAt as number, matchId: null, oddie: c.pick, sure: c.sure, game: c.game, model: c.model,
+    hadRecord: false, read: c.read, learned: c.learned, yes: 0, no: 0,
+  });
+  if (!STORE_PERSISTENT) {
+    return memPractice
+      .filter((c) => c.settledAt !== null && c.canceledAt === null && c.outcome !== null
+        && (!q.channel || (c.platform === q.channel.platform && c.channelId === q.channel.channelId))
+        && (game === null || c.game.trim().toLowerCase() === game))
+      .map((c) => { const ch = memChannels.get(ck(c.platform, c.channelId)); return past(c, ch?.name || null, ch?.slug ?? null); })
+      .sort((a, b) => b.settledAt - a.settledAt)
+      .slice(0, max);
+  }
+  await schema();
+  type Row = { id: string; platform: Platform; channel_id: string; game: string; question: string; opened_at: Date; settled_at: Date; outcome: Side;
+    pick: Side | null; sure: number | null; read: number | null; learned: number | null; model: string | null; slug: string | null; name: string | null };
+  const { rows } = await storeDb().query<Row>(
+    `SELECT p.id, p.platform, p.channel_id, p.game, p.question, p.opened_at, p.settled_at, p.outcome, p.pick, p.sure, p.read, p.learned, p.model, ch.slug, ch.name
+       FROM practice_call p
+       LEFT JOIN live_channel ch ON ch.platform = p.platform AND ch.channel_id = p.channel_id
+      WHERE p.outcome IS NOT NULL AND p.settled_at IS NOT NULL AND p.canceled_at IS NULL
+        AND ($2::text IS NULL OR (p.platform = $2 AND p.channel_id = $3))
+        AND ($4::text IS NULL OR lower(btrim(p.game)) = $4)
+      ORDER BY p.settled_at DESC, p.id DESC LIMIT $1`,
+    [max, q.channel?.platform ?? null, q.channel?.channelId ?? null, game]);
+  return rows.map((r) => past({ id: `p${r.id}`, platform: r.platform, channelId: r.channel_id, question: r.question, outcome: r.outcome,
+    openedAt: new Date(r.opened_at).getTime(), settledAt: new Date(r.settled_at).getTime(), pick: r.pick, sure: chance(r.sure), game: r.game,
+    model: r.model, read: chance(r.read), learned: chance(r.learned) }, r.name || null, r.slug));
+}
+
 /** Test seam. */
 export function _resetLiveStore(): void {
   memChannels.clear(); memCalls.clear(); memPicks.length = 0; memSeq = 0; memFrames.clear(); memOddieFrames.clear(); memSaid.clear(); memRepeats.clear();
   memMoments.length = 0; memMomentSeq = 0; momentsSinceTrim = 0;
+  memPractice.length = 0; memPracticeSeq = 0;
 }

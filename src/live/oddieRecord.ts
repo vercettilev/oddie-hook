@@ -112,11 +112,19 @@ function isStreamer(word: string, names: string[]): boolean {
   return names.some((n) => n.length >= 3 && (n.includes(word) || word.includes(n)));
 }
 
+/** The streamer's side winning a round, or the match, however a mod words it
+ *  ("will we win this round", "do we take the round", "will I win the game"):
+ *  one question each, so oddie's practice on the same stream (src/live/practice.ts
+ *  asks "will we win this round?" and "will we win this match?") is the same
+ *  question as the room's. */
+const WIN_ROUND = /^(?:will|can|do|does) @ (?:win|take) (?:(?:this|the|next|that) ){0,2}round$/;
+const WIN_MATCH = /^(?:will|can|do|does) @ (?:win|take) (?:(?:this|the|next|that) ){0,2}(?:match|game|map)$/;
+
 /**
  * The question with the streamer taken out, so the same question reads the
  * same whoever asked it and on whichever channel. A death call with its own
  * length about the streamer is one question however it is worded ("in the
- * next 15 min", "within 15 minutes").
+ * next 15 min", "within 15 minutes"), and so is winning a round or the match.
  */
 export function questionKey(question: string, names: Array<string | null | undefined>): string {
   const own = names.map((n) => (n ?? "").trim()).filter(Boolean);
@@ -127,7 +135,8 @@ export function questionKey(question: string, names: Array<string | null | undef
   const folded = own.map(fold).filter(Boolean);
   const words = question.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((w) => (isStreamer(w, folded) ? "@" : w));
   // "Isaac Beast" and "IsaacBeast" are one streamer, once.
-  return words.filter((w, i) => w !== "@" || words[i - 1] !== "@").join(" ");
+  const key = words.filter((w, i) => w !== "@" || words[i - 1] !== "@").join(" ");
+  return WIN_ROUND.test(key) ? "@ win round" : WIN_MATCH.test(key) ? "@ win match" : key;
 }
 
 export const sameGame = (a: string | null, b: string | null) => a !== null && b !== null && a.trim().toLowerCase() === b.trim().toLowerCase();

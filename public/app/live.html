@@ -552,6 +552,9 @@ button,.btn,[role="button"]{-webkit-user-select:none;user-select:none;-webkit-to
       + "</ol>"
       + '<div class="adds"><a class="add" href="/live/kick/connect">Add oddie to Kick</a>'
       + '<a class="add add--tw" href="/live/twitch/connect">Add oddie to Twitch</a></div>'
+      /* ODDIE'S PRACTICE (src/live/practice.ts, Lev 1 Dec): a connected stream
+         is where it practices; the streamer reads that here before connecting. */
+      + '<p class="note">oddie also learns from your live streams in GTA 6, CS2 and Valorant. For that it keeps only the numbers (scores and results), never the video.</p>'
       + (q === "expired" ? '<p class="note">That link expired. Press Add oddie to ' + qp + ' again.</p>' : "")
       + (q === "declined" ? '<p class="note">No problem. Press Add oddie to ' + qp + ' whenever you are ready.</p>' : "")
       + (q === "failed" ? '<p class="note">Connecting to ' + qp + ' needs one more try. Press Add oddie to ' + qp + ' again.</p>' : "")

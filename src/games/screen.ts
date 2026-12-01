@@ -638,8 +638,10 @@ export function parsePick(text: string): ScreenPick | null {
 export const PICK_MODEL = process.env.ODDIE_PICK_MODEL?.trim() || "claude-haiku-5-5";
 
 /** Oddie's own call, from the picture alone (pickPrompt). Throws on a refused
- *  or failed call; counted in the day's budget. */
-export async function pickScreen(jpeg: Buffer, question: string, streamer: string, game: string | null): Promise<ScreenPick | null> {
+ *  or failed call; counted in the day's budget, or where `spend` says (the
+ *  practice's own budget, src/games/practiceBudget.ts). */
+export async function pickScreen(jpeg: Buffer, question: string, streamer: string, game: string | null,
+  spend: (model: string, usage: Usage | undefined) => Promise<void> = (m, u) => recordScreenSpend(m, u)): Promise<ScreenPick | null> {
   const res = await fetch(messagesUrl(), {
     method: "POST",
     headers: authHeaders(),
@@ -654,7 +656,7 @@ export async function pickScreen(jpeg: Buffer, question: string, streamer: strin
   });
   if (!res.ok) throw new Error(`screen ${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`);
   const j = (await res.json()) as { content?: Array<{ type: string; text?: string }>; usage?: Usage };
-  void recordScreenSpend(PICK_MODEL, j.usage).catch(() => {});
+  void spend(PICK_MODEL, j.usage).catch(() => {});
   const p = parsePick(j.content?.find((c) => c.type === "text")?.text ?? "");
   return p ? { ...p, model: PICK_MODEL } : null;
 }

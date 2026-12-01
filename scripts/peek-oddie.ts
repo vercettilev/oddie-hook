@@ -3,9 +3,10 @@
 // those whose reader was handed a record (29-30 Nov) apart from the rest, by how sure oddie
 // said it was, beside the room wherever the room took a side, and since 30 Nov the reader's
 // own call beside what oddie said after what it learned (src/live/oddieLearn.ts), game by
-// game over time (learningCurve), and how much has been kept to learn from (momentStats).
+// game over time (learningCurve), how much has been kept to learn from (momentStats), and its
+// silent practice's calibration by game and question (src/live/practice.ts).
 // No writes. Run against the live store with: railway run -- npx tsx scripts/peek-oddie.ts
-import { momentStats, settledCalls } from "../src/store/live.js";
+import { momentStats, practiceCalls, settledCalls } from "../src/store/live.js";
 import { learningCurve, oddieScore, questionKey } from "../src/live/oddieRecord.js";
 
 const past = await settledCalls({ limit: 5000 });
@@ -40,6 +41,31 @@ const m = await momentStats();
 console.log(`\nkept to learn from: ${m.moments} moments of live streams (${m.labeled} with their result), ${m.pictures} pictures`
   + ` (${(m.pictureBytes / 1e6).toFixed(1)} MB), from ${m.channels} streams`);
 for (const g of m.games) console.log(`  ${g.game || "no category"}: ${g.moments} moments, ${g.labeled} with their result`);
+// ODDIE'S PRACTICE (src/live/practice.ts): by game and question, how far its price was from what happened,
+// beside always saying 50 %, and what happened when it said a chance in each band. Its price is what it
+// learned where the layer had a say, else the reader's own chance.
+const practice = await practiceCalls({ limit: 5000 });
+console.log(`\npractice: ${practice.length} calls with their result`);
+const groups = new Map<string, typeof practice>();
+for (const p of practice) {
+  const k = `${p.game ?? "no category"} | ${questionKey(p.question, [p.name, p.slug])}`;
+  groups.set(k, [...(groups.get(k) ?? []), p]);
+}
+const BANDS = [0, 0.1, 0.3, 0.5, 0.7, 0.9, 1.0001];
+for (const [k, rows] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
+  const priced = rows.filter((p) => (p.learned ?? p.read) !== null);
+  const price = (p: (typeof rows)[number]) => (p.learned ?? p.read) as number;
+  const y = (p: (typeof rows)[number]) => (p.outcome === "yes" ? 1 : 0);
+  const brier = priced.reduce((a, p) => a + (price(p) - y(p)) ** 2, 0) / Math.max(1, priced.length);
+  const yesShare = rows.filter((p) => p.outcome === "yes").length / Math.max(1, rows.length);
+  console.log(`  ${k}: ${rows.length} calls, yes ${Math.round(yesShare * 100)}%; oddie's price Brier ${brier.toFixed(3)}, 50% says 0.250 (lower is better)`);
+  const bands: string[] = [];
+  for (let i = 0; i + 1 < BANDS.length; i++) {
+    const inBand = priced.filter((p) => price(p) >= BANDS[i] && price(p) < BANDS[i + 1]);
+    if (inBand.length) bands.push(`${Math.round(BANDS[i] * 100)}-${Math.min(100, Math.round(BANDS[i + 1] * 100))}%: ${inBand.length}, happened ${Math.round((100 * inBand.filter((p) => p.outcome === "yes").length) / inBand.length)}%`);
+  }
+  if (bands.length) console.log(`    when oddie said ${bands.join("; ")}`);
+}
 console.log("\nthe last 20 of its calls, newest first:");
 for (const p of past.filter((x) => x.oddie !== null).slice(0, 20)) {
   const chances = p.read !== null ? ` read ${p.read.toFixed(2)}${p.learned !== null ? ` learned ${p.learned.toFixed(2)}` : ""}` : "";

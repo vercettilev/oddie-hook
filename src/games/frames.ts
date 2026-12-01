@@ -145,7 +145,7 @@ export function pickVariant(master: string, masterUrl: string, want = 720): stri
  * carry no map. A segment's map is the last one above it. A map with a byte
  * range is not read: its file holds more than the setup.
  */
-function segmentsOf(media: string, mediaUrl: string): Array<{ url: string; init: string | null }> {
+export function segmentsOf(media: string, mediaUrl: string): Array<{ url: string; init: string | null }> {
   const resolve = (u: string) => { try { return new URL(u, mediaUrl).toString(); } catch { return null; } };
   const out: Array<{ url: string; init: string | null }> = [];
   let init: string | null = null;

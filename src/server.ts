@@ -41,6 +41,9 @@ import { configureFaceit } from "./games/faceit.js";
 import { frameSource } from "./games/frames.js";
 import { fetchPicture, screenSource, SCREEN_FRAME_WIDTH } from "./games/screen.js";
 import { SCREEN_TICK_MS, watchScreens } from "./live/screenCalls.js";
+import { PRACTICE_TICK_MS, practiceChannels, practiceOn, watchPractice } from "./live/practice.js";
+import { practiceSource } from "./games/practiceSource.js";
+import { configurePracticeBudget, practiceDailyUsd } from "./games/practiceBudget.js";
 import { allStandings, callerRecord, callsBetween, channelById, liveStore, showcaseCalls, streaksFor, type ShowcaseCall } from "./store/live.js";
 import { probePriceSource } from "./live/priceCall.js";
 import { startTgLogin, askTgLogin, confirmTgLogin, tgLoginStatus, describeBrowser } from "./telegram/login.js";
@@ -1967,6 +1970,8 @@ configureScreenBudget({
   log: liveLog,
 });
 liveLog(`screen budget: $${screenDailyUsd()} a day (SCREEN_DAILY_USD)`);
+/* ODDIE'S PRACTICE BUDGET (src/games/practiceBudget.ts): its own, kept the same way. */
+configurePracticeBudget({ get: (k) => botStateGet(k), set: (k, v) => botStateSet(k, v), log: liveLog });
 /* THE MORNING SUMMARY (src/live/dailyDigest.ts): what the store cannot say
    (who went live, Lev's own lines) kept as it happens, for 09:00 Istanbul. */
 const digest = digestEvents({
@@ -2284,6 +2289,27 @@ if (kickConfigured() || twitchConfigured() || youtubeConfigured() || xLiveConfig
     }, SCREEN_TICK_MS);
   }
   liveLog(frames.source ? `frames on: ${frames.why}` : `frames off: ${frames.why}`);
+  /* ODDIE PRACTICES ON ITS OWN (src/live/practice.ts): on connected streams in
+     GTA 6, CS2 or Valorant it asks itself the standard questions, makes its
+     own call and keeps the result for its learning; nothing is said anywhere.
+     ODDIE_PRACTICE=on turns it on, ODDIE_PRACTICE_CHANNELS keeps it to some. */
+  if (practiceOn()) {
+    const practice = practiceSource();
+    clock.practice = practice.source ?? undefined;
+    const only = practiceChannels();
+    liveLog(practice.source
+      ? `practice on: ${practice.why}, ${only ? [...only].join(" ") : "every connected channel"}, $${practiceDailyUsd()} a day (PRACTICE_DAILY_USD)`
+      : `practice off: ${practice.why}`);
+    if (clock.practice) {
+      let practicing = false;
+      setInterval(() => {
+        if (practicing) return;
+        practicing = true;
+        void watchPractice(clock).catch((e) => liveLog("live practice pass failed", { err: (e as Error).message }))
+          .finally(() => { practicing = false; });
+      }, PRACTICE_TICK_MS);
+    }
+  } else liveLog("practice off: ODDIE_PRACTICE is not on");
   // One read now, so the log says whether price calls can be settled from here.
   void probePriceSource(liveLog);
   /* THE GAME TALKS HERE (src/games/gsi.ts): CS2 or Dota 2 on the streamer's

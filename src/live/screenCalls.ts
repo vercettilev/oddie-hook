@@ -109,7 +109,7 @@ import { screenBudgetSpent } from "../games/screenBudget.js";
 import { createHash } from "node:crypto";
 import { personFixOutage } from "../inference.js";
 import { callScope, deathWindowOf, roundNotMatch, statRule } from "../games/screen.js";
-import { isRoomCall, oddieCalled, screenGivesUp, settleOnScreen, settleWindowOut, type LiveCall, type LiveDeps } from "./calls.js";
+import { isRoomCall, oddieCalled, screenGivesUp, settleOnScreen, settleWindowOut, type LiveCall, type LiveDeps, type Platform } from "./calls.js";
 import { recordFor, recordOn, RECORD_READS_ELSEWHERE, RECORD_READS_HERE, type PastCall } from "./oddieRecord.js";
 import { chanceOf, learnFor, oddieDecides } from "./oddieLearn.js";
 
@@ -430,18 +430,32 @@ async function oddieCallsThem(deps: LiveDeps, source: NonNullable<LiveDeps["scre
  * the call: it is the reader's, as it saw the picture.
  */
 async function pastOf(deps: LiveDeps, call: LiveCall, game: string | null): Promise<PastCall[] | null> {
-  if (!deps.store.settledCalls || !recordOn()) return null;
   try {
-    // The channel's own results, and where the game is known, the calls oddie made in that game anywhere.
-    const [here, elsewhere] = await Promise.all([
-      deps.store.settledCalls({ limit: RECORD_READS_HERE, channel: { platform: call.platform, channelId: call.channelId } }),
-      game ? deps.store.settledCalls({ limit: RECORD_READS_ELSEWHERE, ownOnly: true, game }) : Promise.resolve([]),
-    ]);
-    return [...here, ...elsewhere];
+    return await learningPast(deps, call, game);
   } catch (e) {
     deps.log("screen: oddie's record not read", { platform: call.platform, channel: call.channelId, id: call.id, err: (e as Error).message.slice(0, 200) });
     return null;
   }
+}
+
+/**
+ * Everything oddie learns from for a call on this channel in this game: the
+ * channel's own results, the calls oddie made in that game anywhere, and its
+ * silent practice (src/live/practice.ts), on this channel and in that game.
+ * Null when the store keeps none or ODDIE_RECORD is off; throws when it cannot
+ * be read. A practice call's id starts with "p": never a room call's.
+ */
+export async function learningPast(deps: LiveDeps, where: { platform: Platform; channelId: string }, game: string | null): Promise<PastCall[] | null> {
+  if (!deps.store.settledCalls || !recordOn()) return null;
+  const channel = { platform: where.platform, channelId: where.channelId };
+  const practice = deps.store.practiceCalls?.bind(deps.store);
+  const [here, elsewhere, practiceHere, practiceElsewhere] = await Promise.all([
+    deps.store.settledCalls({ limit: RECORD_READS_HERE, channel }),
+    game ? deps.store.settledCalls({ limit: RECORD_READS_ELSEWHERE, ownOnly: true, game }) : Promise.resolve([]),
+    practice ? practice({ limit: RECORD_READS_HERE, channel }) : Promise.resolve([]),
+    practice && game ? practice({ limit: RECORD_READS_ELSEWHERE, game }) : Promise.resolve([]),
+  ]);
+  return [...here, ...elsewhere, ...practiceHere, ...practiceElsewhere];
 }
 
 /** One picture, one answer, weighed with what oddie learned, said in chat and kept with the call. */

@@ -84,6 +84,7 @@ import { binancePrices, holdAtOpen, parsePriceCall, planFor, readPriceCall, read
 import { parseViewerCall, viewerDeadline, viewerMet, viewerWhenText, viewersShort, viewersText, type ViewerCall } from "./viewerCall.js";
 import { faceitConfigured, type GameSource } from "../games/faceit.js";
 import type { FrameSource } from "../games/frames.js";
+import type { PracticeSource } from "../games/practiceSource.js";
 import { deathWindowOf, type ScreenSource } from "../games/screen.js";
 import { reportOpened, reportSettled } from "./openedMail.js";
 import type { PastCall } from "./oddieRecord.js";
@@ -299,6 +300,12 @@ export interface OddieCall { pick: Side; why: string }
  *  the picture, the stream's category then, the reader's own chance that the answer is
  *  yes, and what oddie learned made of it. Nothing here is said in chat. */
 export interface OddieMore { sure?: number | null; full?: string | null; model?: string | null; game?: string | null; read?: number | null; learned?: number | null }
+
+/** One call oddie made on its own on a connected stream (src/live/practice.ts), as it opened. */
+export interface PracticeOpen {
+  platform: Platform; channelId: string; game: string; question: string; openedAt: number;
+  pick: Side | null; sure: number | null; read: number | null; learned: number | null; model: string | null;
+}
 
 export interface Tally { yes: number; no: number }
 
@@ -566,6 +573,13 @@ export interface LiveStore {
   /** Keeps one of the screen's looks at an open call as a moment to learn from: what the reader
    *  said of it, the picture and the stream's category (src/live/screenCalls.ts). Absent: none kept. */
   keepMoment?(callId: string, at: number, reading: { answer: string | null; sure: number | null; seen: string | null }, jpeg: Buffer | null, game: string | null): Promise<void>;
+  /** Oddie's silent practice (src/live/practice.ts): a call it made on its own, kept apart from the
+   *  room's calls; its id. Absent, with the other three: no practice. */
+  openPractice?(c: PracticeOpen): Promise<string>;
+  settlePractice?(id: string, outcome: Side, at: number): Promise<boolean>;
+  cancelPractice?(id: string, at: number): Promise<boolean>;
+  /** Practice calls with their result, newest first, as past calls for the learning. */
+  practiceCalls?(q: { limit: number; channel?: { platform: Platform; channelId: string }; game?: string }): Promise<PastCall[]>;
   /** The channel as its streamer is called, for a result about them (LIVE_COPY.settled). Absent: never named. */
   channelName?(platform: Platform, channelId: string): Promise<string | null>;
   /** When the channel's latest results came in, newest first: where this stream's run of them starts. */
@@ -643,6 +657,8 @@ export interface LiveDeps {
   streamGame?(platform: Platform, channelId: string): Promise<{ live: boolean; game: string | null; viewers?: number | null } | null>;
   /** Where a picture of the stream is taken and read (src/games/frames.ts). Absent: no picture pass. */
   frames?: FrameSource;
+  /** What oddie's silent practice looks at (src/games/practiceSource.ts). Absent: no practice. */
+  practice?: PracticeSource;
   /** Where a room call's answer is read off the stream (src/games/screen.ts). Absent: the screen settles nothing. */
   screen?: ScreenSource;
   /** The operator hears about an outage only a person can fix (src/server.ts

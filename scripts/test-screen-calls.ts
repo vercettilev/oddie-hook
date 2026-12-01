@@ -1304,7 +1304,7 @@ console.log("\noddie learns from its results, game by game (Lev, 29 Nov: every c
   check("a question is the same once the streamer is taken out of it: \"I\", the channel's name or a word of it",
     questionKey("will I win this match?", ["nova"]) === questionKey("Will Nova win this match", ["nova"])
     && questionKey("will isaac win this match?", ["IsaacBeast", "isaacbeast"]) === questionKey("will I win this match?", ["nova"])
-    && questionKey("will Isaac Beast win this match?", ["IsaacBeast"]) === "will @ win this match",
+    && questionKey("will Isaac Beast win this match?", ["IsaacBeast"]) === "@ win match",
     [questionKey("will I win this match?", ["nova"]), questionKey("will isaac win this match?", ["IsaacBeast", "isaacbeast"]), questionKey("will Isaac Beast win this match?", ["IsaacBeast"])].join(" | "));
   check("...a death call with its own length is one question however it is worded",
     questionKey(dq, ["nova"]) === "@ die in 15 min" && questionKey("Will Nova die within 15 min", ["nova"]) === "@ die in 15 min"
