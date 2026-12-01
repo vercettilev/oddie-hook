@@ -6,6 +6,7 @@ card-sample.svg
 # Local env / secrets — no keys are needed today, but don't let one slip in later.
 .env
 .env.*
+!.env.example
 
 # Build output, if tsc ever emits.
 dist/

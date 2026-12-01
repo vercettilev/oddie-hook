@@ -121,6 +121,26 @@ function sizeFrom(text: string): CandleSize | null {
   return sizes.size === 1 ? [...sizes][0] : null;
 }
 
+/* THE LONG TAIL (Long Tail hackathon, Dec 2026; src/live/longTail.ts). A memecoin
+   stream's chat names tokens no exchange lists, the way it always does: by
+   cashtag ("$POPCAT") or by address. AN ADDRESS IN THE QUESTION IS THE TOKEN:
+   it is read on Solana through CoinGecko's onchain data. A cashtag alone is
+   not, because a ticker is anybody's (one search on 1 Dec gave three POPCATs):
+   the engine looks it up as the call opens and, when one token clearly trades
+   under it, writes its address into the question next to the cashtag
+   (withMint), so every later read of the question, a restart's included, names
+   that token. A cashtag nothing on Solana answers to leaves the question as it
+   was, the channel's to settle ($TON, $ARB), exactly as before. A coin Binance
+   lists keeps Binance, cashtag or not. */
+/** A Solana address: base58, 32 to 44 characters. */
+const MINT = /\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g;
+const CASHTAG = /\$([A-Za-z][A-Za-z0-9]{1,14})\b/g;
+
+/** A token read on chain rather than on Binance: its address (or a "$TICKER" as the room reads it). */
+export function isOnchainAsset(asset: string): boolean {
+  return asset.startsWith("$") || /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(asset);
+}
+
 /** Every coin a question names. */
 function coinsIn(raw: string): Set<string> {
   const found = new Set<string>();
@@ -130,8 +150,39 @@ function coinsIn(raw: string): Set<string> {
     const coin = COINS[word] ?? (shouted ? SHOUTED_ONLY[word] : undefined);
     if (coin) found.add(coin);
   }
+  for (const m of raw.matchAll(MINT)) found.add(m[0]);
   return found;
 }
+
+/** The one cashtag Binance does not list in a question that names no other coin
+ *  ("$POPCAT"), or null. The engine looks it up on Solana before the call opens. */
+export function cashtagIn(question: string): string | null {
+  const raw = String(question ?? "");
+  if (coinsIn(raw).size) return null;
+  const tags = new Set<string>();
+  for (const m of raw.matchAll(CASHTAG)) {
+    const word = m[1].toLowerCase();
+    if (!COINS[word] && !SHOUTED_ONLY[word]) tags.add(`$${m[1].toUpperCase()}`);
+  }
+  return tags.size === 1 ? [...tags][0] : null;
+}
+
+/** The question with the token's address after its cashtag: "will $POPCAT (7GCi...W2hr) close ...". */
+export function withMint(question: string, tag: string, mint: string): string {
+  const want = tag.replace(/^\$/, "").toLowerCase();
+  let done = false;
+  return String(question ?? "").replace(CASHTAG, (all, word: string) => {
+    if (done || word.toLowerCase() !== want) return all;
+    done = true;
+    return `${all} (${mint})`;
+  });
+}
+
+/** A Solana address, for a test of the question's shape before the real one is known. */
+export const SHAPE_MINT = "So11111111111111111111111111111111111111112";
+
+/** Long addresses cut to their ends for a chat line: "7GCi…W2hr". */
+export const shortMints = (text: string): string => text.replace(MINT, (m) => `${m.slice(0, 4)}…${m.slice(-4)}`);
 
 function assetFrom(raw: string): string | null {
   const found = coinsIn(raw);
@@ -334,7 +385,8 @@ function athCall(text: string, asset: string): PriceCall | null {
 /** The price call in a question, or null when oddie should leave it to the channel. */
 export function parsePriceCall(question: string): PriceCall | null {
   const raw = String(question ?? "");
-  const text = raw.toLowerCase().replace(/\s+/g, " ");
+  // A token's address is a name, never a level or a length ("...8fe6...").
+  const text = raw.replace(MINT, " the token ").toLowerCase().replace(/\s+/g, " ");
   // "won't close above" turns the answer around: not worth guessing at.
   if (/\bnot\b|n't\b|\bnever\b/.test(text)) return null;
   // "83k or 80k", "10 or 15 minutes": two answers to one question.
@@ -367,7 +419,8 @@ export function parsePriceCall(question: string): PriceCall | null {
  */
 export function withCoin(question: string, asset: string): string | null {
   const raw = String(question ?? "").trim();
-  if (!raw || coinsIn(raw).size) return null;
+  // A cashtag names its own token (src/live/longTail.ts): never the last call's coin in front of it.
+  if (!raw || coinsIn(raw).size || cashtagIn(raw)) return null;
   const named = `${asset}: ${raw}`;
   return parsePriceCall(named)?.asset === asset ? named : null;
 }
@@ -454,15 +507,26 @@ export interface PriceSource {
   /** The highest trade before `t`, over the pair's whole history: an ATH call's
    *  level. A source without it hands ATH calls to the mods. */
   highBefore?(asset: string, t: number): Promise<number | null>;
+  /** How long after a moment this source has it for good. Absent: PRICE_SETTLE_LAG_MS.
+   *  Onchain trades reach the index later than an exchange's (src/live/longTail.ts). */
+  settleLagMs?: number;
+  /** Whether every trade up to `t` is in. A source whose numbers can arrive late
+   *  says so, and a NO that rests on nothing having happened waits for it.
+   *  Absent: always (an exchange has its seconds for good once they are past). */
+  complete?(t: number): Promise<boolean>;
 }
 
-/** A price as chat reads it: 82,182.01 or 0.00001234. */
+/** A price as chat reads it: 82,182.01, 0.00001234, or for a memecoin's
+ *  fractions of a cent four figures that count: 0.00000004567. */
 export function priceText(n: number): string {
+  if (n > 0 && n < 1e-4) return n.toLocaleString("en-US", { maximumSignificantDigits: 4 });
   return n.toLocaleString("en-US", { maximumFractionDigits: n >= 1 ? 2 : 8 });
 }
 
 /** How long after a moment its second is on the source for good. */
 export const PRICE_SETTLE_LAG_MS = 3_000;
+/** The wait before a source's number for a moment is final. */
+export const lagOf = (source: PriceSource): number => source.settleLagMs ?? PRICE_SETTLE_LAG_MS;
 
 /**
  * Which way a touch looks from the price at the open, and whether the level is
@@ -511,7 +575,8 @@ export type PriceRead = { outcome: "yes" | "no"; said: string };
  * A touch is answered the moment it happens; everything else when its time is up.
  */
 export async function readPriceCall(pc: PriceCall, plan: PricePlan, openedAt: number, source: PriceSource, now: number): Promise<PriceRead | "wait" | null> {
-  const ready = now >= plan.to + PRICE_SETTLE_LAG_MS;
+  const lag = lagOf(source);
+  const ready = now >= plan.to + lag;
   if (pc.kind === "candle") {
     if (!ready) return "wait";
     const c = await source.candle(pc.asset, pc.size, plan.from);
@@ -529,8 +594,12 @@ export async function readPriceCall(pc: PriceCall, plan: PricePlan, openedAt: nu
     const zone = pc.when.kind === "clock" ? pc.when : undefined;
     return { outcome: outcomeFor(pc.test, { open: p, close: p }), said: `${pc.asset} was ${priceText(p)} at ${timeLabel(plan.to, zone)} on ${source.venue}.` };
   }
-  const end = Math.min(plan.to, now - PRICE_SETTLE_LAG_MS);
+  const end = Math.min(plan.to, now - lag);
   if (end <= plan.from) return "wait";
+  // A NO that rests on nothing having happened is said only once every trade
+  // in the window is in: an onchain index can run minutes behind (src/live/longTail.ts).
+  // Asked before the window is read, so a window read after it is whole.
+  const whole = ready && (!source.complete || await source.complete(plan.to));
   if (pc.kind === "hold") {
     const ref = await source.priceAt(pc.asset, openedAt);
     if (ref !== null && holdAtOpen(pc, ref).broken) {
@@ -547,6 +616,7 @@ export async function readPriceCall(pc: PriceCall, plan: PricePlan, openedAt: nu
     const mark = pc.dir === "above" ? `${pc.asset} low was ${priceText(ex.low)}` : `${pc.asset} high was ${priceText(ex.high)}`;
     if (broke) return { outcome: "no", said: `${mark} on ${source.venue}.` };
     if (!ready) return "wait";
+    if (!whole) return null;
     return { outcome: "yes", said: `${mark} on ${source.venue}.` };
   }
   if (pc.kind === "ath") {
@@ -557,6 +627,7 @@ export async function readPriceCall(pc: PriceCall, plan: PricePlan, openedAt: nu
     const said = `${pc.asset} high was ${priceText(ex.high)} on ${source.venue}, all-time high before the call ${priceText(ath)}.`;
     if (ex.high > ath) return { outcome: "yes", said };
     if (!ready) return "wait";
+    if (!whole) return null;
     return { outcome: "no", said };
   }
   // The price at the open: which way an "either" looks, and whether any touch
@@ -580,6 +651,7 @@ export async function readPriceCall(pc: PriceCall, plan: PricePlan, openedAt: nu
   const mark = dir === "up" ? `${pc.asset} high was ${priceText(ex.high)}` : `${pc.asset} low was ${priceText(ex.low)}`;
   if (touched) return { outcome: "yes", said: `${mark} on ${source.venue}.` };
   if (!ready) return "wait";
+  if (!whole) return null;
   return { outcome: "no", said: `${mark} on ${source.venue}.` };
 }
 

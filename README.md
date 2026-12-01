@@ -21,6 +21,12 @@ arithmetic over published candles. Settlement is the distribution.
 - In production: X since 20 September 2026, Telegram since 26 September, Kick since 29 September
 - Program: [`3SYG7hzQBYGc853BGTxcBtTLefESaP9DqP5aHbvgnYsu`](https://explorer.solana.com/address/3SYG7hzQBYGc853BGTxcBtTLefESaP9DqP5aHbvgnYsu) on Solana mainnet
 
+**Long Tail hackathon (CoinGecko API and Superteam, 1 to 15 Dec 2026).** New since
+1 Dec: a stream's chat can call any Solana token by cashtag or address, oddie
+settles it off the token's own pool candles from the CoinGecko API, and
+`!check <token>` gives anybody a token's card in plain words. What changed, how
+CoinGecko and Solana are used, and a terminal demo: [LONG-TAIL.md](LONG-TAIL.md).
+
 ## It has run end to end, unattended
 
 On 15 September 2026 a tag landed at `13:17:08.818Z` and the market was live and

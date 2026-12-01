@@ -232,6 +232,11 @@ const deps: LiveDeps = {
   standingsUrl: async () => "https://app.oddie.fun/live/twitch/bee_empire",
   log: (line) => { logged.push(line); },
   prices: fake,
+  // No token trades on Solana in this test: a cashtag question stays the mods' (src/live/longTail.ts, scripts/test-long-tail.ts).
+  tokens: {
+    find: async (asset) => ({ ok: false, why: "none", asked: asset }),
+    keep: async () => {}, pinOf: async () => null, prices: () => fake, check: async () => "",
+  },
 };
 const msg = (text: string, senderId: string, canRun = false): ChatMessage => ({
   platform: "twitch", channelId: "1372956063", messageId: `m${Math.random()}`, senderId, senderName: senderId, canRun, text,

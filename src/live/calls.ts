@@ -80,7 +80,8 @@
  * votes only (deps.votesOnly).
  */
 
-import { binancePrices, holdAtOpen, parsePriceCall, planFor, readPriceCall, readsOnTheWay, settlesText, timeLabel, touchAtOpen, whenText, withCoin, PRICE_SETTLE_LAG_MS, type PriceCall, type PricePlan, type PriceSource } from "./priceCall.js";
+import { binancePrices, cashtagIn, holdAtOpen, isOnchainAsset, lagOf, parsePriceCall, planFor, readPriceCall, readsOnTheWay, settlesText, shortMints, timeLabel, touchAtOpen, whenText, withCoin, withMint, PRICE_SETTLE_LAG_MS, SHAPE_MINT, type PriceCall, type PricePlan, type PriceSource } from "./priceCall.js";
+import { liveTokens, refusalLine, shownCall, LONG_TAIL_COPY, NO_PRICES, type Found, type TokenDesk, type TokenPin } from "./longTail.js";
 import { parseViewerCall, viewerDeadline, viewerMet, viewerWhenText, viewersShort, viewersText, type ViewerCall } from "./viewerCall.js";
 import { faceitConfigured, type GameSource } from "../games/faceit.js";
 import type { FrameSource } from "../games/frames.js";
@@ -138,7 +139,9 @@ export type LiveCommand =
   /** `!matches off` / `!matches on`: whether oddie opens a call per match from the stream by itself; bare, it says how. */
   | { kind: "matches"; arg: string }
   /** `!markets on` / `!markets off`: whether !oddie opens real markets in this chat; bare, it says how. */
-  | { kind: "markets"; arg: string };
+  | { kind: "markets"; arg: string }
+  /** `!check <token>`: a token's card in plain words (src/live/longTail.ts). Anybody's. */
+  | { kind: "check"; query: string };
 
 export const CALL_MINUTES_MAX = 30;
 /** A call with no length takes answers until it is settled; this only stops one
@@ -219,6 +222,9 @@ export function parseCommand(raw: string): LiveCommand | null {
   if (pick) return { kind: "pick", side: YES_WORD.test(pick[1]) ? "yes" : "no" };
   if (/^!me(?=\s|$)/i.test(text)) return { kind: "me" };
   if (/^!top(?=\s|$)/i.test(text)) return { kind: "top" };
+  // A token's card: whatever follows names it (src/live/longTail.ts).
+  const ck = /^!check(?=\s|$)\s*(.*)$/i.exec(text);
+  if (ck) return { kind: "check", query: ck[1].trim().slice(0, 60) };
   // !oddie is the market door; whatever follows is the claim, read like a tag.
   const market = /^!oddie(?=\s|$)\s*(.*)$/i.exec(text);
   if (market) return { kind: "market", claim: market[1].trim() };
@@ -363,7 +369,8 @@ const left = (ms: number): string => {
   return s >= 60 ? `${Math.ceil(s / 60)} min` : `${s}s`;
 };
 const split = (t: Tally) => `${yesPct(t)}% YES from ${n(t.yes + t.no, "call", "calls")}`;
-const short = (q: string, max = 60) => (q.length > max ? q.slice(0, max - 1).trimEnd() + "…" : q);
+/** A question cut for a line. A token's address in it (src/live/longTail.ts) is cut to its ends first, never through the middle. */
+const short = (q: string, max = 60) => { const s = shortMints(q); return s.length > max ? s.slice(0, max - 1).trimEnd() + "…" : s; };
 /* WHO, SAID IN A FEW NAMES (Lev, 16 Oct: oddie's lines were too long, and the
    room wants to see who called what). Three names, then how many more. */
 const at = (name: string) => `@${name.replace(/^@+/, "")}`;
@@ -478,7 +485,7 @@ export const LIVE_COPY = {
   busy: (q: string) => `One call at a time: "${q}" is still running.`,
   settleFirst: (q: string) => `To settle "${short(q)}": !call yes or !call no.`,
   settleOnly: "To settle, type only !call yes or !call no. To open a call, start with the question.",
-  help: "Mods: !call <question> opens a vote (!call 5m <question> locks in five minutes, !call repeat <question> brings it back after each result), chat answers !yes or !no. oddie settles price calls itself and reads results off the stream; mods can always settle with !call yes or !call no. !me shows your record.",
+  help: "Mods: !call <question> opens a vote (!call 5m <question> locks in five minutes, !call repeat <question> brings it back after each result), chat answers !yes or !no. oddie settles price calls itself and reads results off the stream; mods can always settle with !call yes or !call no. !me shows your record, !check $TOKEN a token's card.",
   pickHelp: "No vote is open. Start one with !call <question>, then chat answers !yes or !no. Take a market's YES or NO on its link.",
   // No line of oddie's starts with a command: an echo of it is never one.
   marketHelp: "Open a market with !oddie and a claim with a yes or no and a date, anybody can take it and oddie settles it. Reply !oddie to a message to open one on it.",
@@ -646,6 +653,9 @@ export interface LiveDeps {
   votesOnly?: boolean;
   /** Where a price call's numbers are read. Absent: Binance. */
   prices?: PriceSource;
+  /** Tokens off Binance, named by cashtag or address: found, pinned to their
+   *  call and read on chain through CoinGecko (src/live/longTail.ts). Absent: the live desk. */
+  tokens?: TokenDesk;
   /** Is the channel live now? null when the platform did not answer. Absent: a
    *  stream's end is never seen, and room calls wait for a report or the mods. */
   streamLive?(platform: Platform, channelId: string): Promise<boolean | null>;
@@ -674,7 +684,7 @@ export interface LiveDeps {
 
 /** A price call between its lock and its result. `atEnd`: a touch the price
  *  was already past at the open, read where its window ends (readPriceCall). */
-interface PriceWait { call: LiveCall; pc: PriceCall; plan: PricePlan; atEnd: boolean; nextTryAt: number; busy: boolean }
+interface PriceWait { call: LiveCall; pc: PriceCall; plan: PricePlan; atEnd: boolean; nextTryAt: number; busy: boolean; source: PriceSource }
 
 /** How often a touch is looked for while its window is open, and how soon a
  *  source that did not answer is asked again. */
@@ -722,6 +732,11 @@ const lastPickHelp = new Map<string, number>();
 const lastMe = new Map<string, number>();
 /** When each room last heard its stream's best callers (!top). */
 const lastTop = new Map<string, number>();
+/** A room hears a token's card (!check) at most this often, and one person at most every CHECK_PERSON_GAP_MS. */
+export const CHECK_ROOM_GAP_MS = 10_000;
+export const CHECK_PERSON_GAP_MS = 60_000;
+const lastCheckRoom = new Map<string, number>();
+const lastCheckPerson = new Map<string, number>();
 /** Per channel: seen live since its calls opened. A live channel going dark is the stream ending. */
 const seenLive = new Map<string, boolean>();
 let lastWatch = 0;
@@ -731,6 +746,7 @@ const lastSaid = new Map<string, number>();
 /** Test seam. */
 export function _resetLive(): void {
   lastSplit.clear(); newSince.clear(); lastPickHelp.clear(); lastMe.clear(); lastTop.clear(); lastActivity.clear(); lastSaid.clear(); priceWaits.clear(); handedToMods.clear();
+  lastCheckRoom.clear(); lastCheckPerson.clear();
   viewerWaits.clear(); seenLive.clear(); lastWatch = 0;
 }
 /** Test seam: what a restart forgets (the waits in memory), the store keeps. */
@@ -739,7 +755,8 @@ export function _forgetWaits(): void { priceWaits.clear(); viewerWaits.clear(); 
 const roomKey = (m: { platform: Platform; channelId: string }) => `${m.platform}:${m.channelId}`;
 
 async function sayQuiet(deps: LiveDeps, m: { platform: Platform; channelId: string }, text: string, replyTo?: string): Promise<string | null> {
-  try { const id = await deps.say(m.platform, m.channelId, text, replyTo); return typeof id === "string" && id ? id : null; }
+  // A token's address in a question is for oddie; the room reads its two ends (src/live/longTail.ts).
+  try { const id = await deps.say(m.platform, m.channelId, shortMints(text), replyTo); return typeof id === "string" && id ? id : null; }
   catch (e) { deps.log("live chat line not delivered", { err: (e as Error).message }); return null; }
 }
 
@@ -847,20 +864,46 @@ async function unpinQuiet(deps: LiveDeps, m: { platform: Platform; channelId: st
 /** A locked call that names a coin's price waits for it; any other waits for the
  *  mods. Returns when it settles, for the room ("when the 30m candle closes"). */
 async function waitForPrice(call: LiveCall, deps: LiveDeps): Promise<string | null> {
-  const pc = parsePriceCall(call.question);
-  if (!pc) return null;
+  const asked = parsePriceCall(call.question);
+  if (!asked) return null;
+  const { pc, source } = await priceSourceFor(call, asked, deps);
   const plan = planFor(pc, call.openedAt);
   // A touch the price was already past at the open, or a hold it had already
   // broken, is read where its window ends, and the room hears that moment.
   // Unread, it is looked for on the way; readPriceCall reads the open again.
   let atEnd = false;
   if (pc.kind === "touch" || pc.kind === "hold") {
-    const ref = await (deps.prices ?? binancePrices).priceAt(pc.asset, call.openedAt).catch(() => null);
+    const ref = await source.priceAt(pc.asset, call.openedAt).catch(() => null);
     atEnd = ref !== null && (pc.kind === "touch" ? touchAtOpen(pc, ref).met : holdAtOpen(pc, ref).broken);
   }
   // A touch, hold or ATH is looked for from the lock on; anything else is read once its time is up.
-  priceWaits.set(call.id, { call, pc, plan, atEnd, nextTryAt: readsOnTheWay(pc) && !atEnd ? 0 : plan.to + PRICE_SETTLE_LAG_MS, busy: false });
+  priceWaits.set(call.id, { call, pc, plan, atEnd, nextTryAt: readsOnTheWay(pc) && !atEnd ? 0 : plan.to + lagOf(source), busy: false, source });
   return whenText(pc, plan, atEnd);
+}
+
+/**
+ * Where a price call's numbers come from, and the call as the room reads it.
+ * A coin on Binance is read there. A token named by cashtag or address is read
+ * off the pool it was pinned to as the call opened (src/live/longTail.ts), and
+ * the room reads it by its ticker even when an address was typed. A pin lost
+ * (it is kept in bot_state, so only a failed write loses it) is found again by
+ * the same name; a token not found again has no number, and its call goes back
+ * to the mods like any price call nothing can read.
+ */
+async function priceSourceFor(call: LiveCall, pc: PriceCall, deps: LiveDeps): Promise<{ pc: PriceCall; source: PriceSource }> {
+  if (!isOnchainAsset(pc.asset)) return { pc, source: deps.prices ?? binancePrices };
+  const tokens = deps.tokens ?? liveTokens;
+  let pin: TokenPin | null = await tokens.pinOf(call.id).catch(() => null);
+  if (!pin) {
+    const again = await tokens.find(pc.asset).catch(() => null);
+    if (again?.ok) {
+      pin = again.pin;
+      await tokens.keep(call.id, pin).catch(() => {});
+      deps.log("live token found again", { id: call.id, mint: pin.mint });
+    }
+  }
+  if (!pin) return { pc, source: NO_PRICES };
+  return { pc: shownCall(pc, pin), source: tokens.prices(pin) };
 }
 
 /** How many are watching, as the platform said it: null when it gave no count. */
@@ -927,18 +970,19 @@ async function lockAndSay(call: LiveCall, deps: LiveDeps): Promise<boolean> {
  * mods in one line.
  */
 async function settlePrice(w: PriceWait, deps: LiveDeps): Promise<boolean> {
-  const source = deps.prices ?? binancePrices;
+  const source = w.source;
   const now = deps.now();
   const read = await readPriceCall(w.pc, w.plan, w.call.openedAt, source, now).catch((e) => {
     deps.log("live price not read", { id: w.call.id, asset: w.pc.asset, kind: w.pc.kind, err: (e as Error).message });
     return null;
   });
   if (read === "wait") {
-    w.nextTryAt = readsOnTheWay(w.pc) && !w.atEnd ? now + PRICE_POLL_MS : w.plan.to + PRICE_SETTLE_LAG_MS;
+    w.nextTryAt = readsOnTheWay(w.pc) && !w.atEnd ? now + PRICE_POLL_MS : w.plan.to + lagOf(source);
     return false;
   }
   if (!read) {
-    if (now - w.plan.to < PRICE_GIVE_UP_MS) { w.nextTryAt = now + PRICE_POLL_MS; return false; }
+    // Ten minutes past the moment, plus whatever longer than an exchange's the source waits for it (an onchain one runs late).
+    if (now - w.plan.to < PRICE_GIVE_UP_MS + Math.max(0, lagOf(source) - PRICE_SETTLE_LAG_MS)) { w.nextTryAt = now + PRICE_POLL_MS; return false; }
     priceWaits.delete(w.call.id);
     handedToMods.add(w.call.id);
     const still = (await deps.store.unsettled(w.call.platform, w.call.channelId).catch(() => [] as LiveCall[])).some((c) => c.id === w.call.id);
@@ -1169,6 +1213,25 @@ export async function handleChat(msg: ChatMessage, deps: LiveDeps): Promise<stri
     return deps.market(msg, claim);
   }
 
+  /* !CHECK <token> (Long Tail, Dec 2026; src/live/longTail.ts): a token's card
+     in plain words, off CoinGecko, before anybody buys it. Anybody's, like !me:
+     a room at most every CHECK_ROOM_GAP_MS and a person every CHECK_PERSON_GAP_MS,
+     so a chat spamming it is answered a few times, not fifty. */
+  if (cmd.kind === "check") {
+    const room = roomKey(msg);
+    const person = `${room}:${msg.senderId}`;
+    const lastRoom = lastCheckRoom.get(room);
+    const lastPerson = lastCheckPerson.get(person);
+    if ((lastRoom !== undefined && now - lastRoom < CHECK_ROOM_GAP_MS) || (lastPerson !== undefined && now - lastPerson < CHECK_PERSON_GAP_MS)) return "check-quiet";
+    for (const [k, t] of lastCheckPerson) if (now - t >= CHECK_PERSON_GAP_MS) lastCheckPerson.delete(k);
+    lastCheckRoom.set(room, now);
+    lastCheckPerson.set(person, now);
+    const line = await (deps.tokens ?? liveTokens).check(cmd.query).catch(() => LONG_TAIL_COPY.unread);
+    await sayQuiet(deps, msg, line, msg.messageId);
+    deps.log("live token checked", { platform: msg.platform, channel: msg.channelId, query: cmd.query.slice(0, 60) });
+    return "check";
+  }
+
   /* !ME (Lev, 16 Oct): a viewer's own record, said to them in the chat they
      asked in. Once per ten minutes per person per chat, so a room asking all
      at once is answered once each, and a store without records says nothing. */
@@ -1320,6 +1383,38 @@ export async function handleChat(msg: ChatMessage, deps: LiveDeps): Promise<stri
       const named = asset ? withCoin(cmd.question, asset) : null;
       if (asset && named) { coin = asset; cmd = { ...cmd, question: named }; }
     }
+    /* A TOKEN OFF BINANCE (Long Tail, Dec 2026; src/live/longTail.ts). A price
+       question with a cashtag Binance does not list ("$POPCAT") is looked up on
+       Solana through CoinGecko before it opens. One token clearly trading under
+       it: its address goes into the question after the cashtag, so the call is
+       about that token to its result (a restart included), oddie settles it off
+       the token's own candles, and the opening line says which token it is. No
+       such token, two of them, or one too thin to settle fairly: the question
+       opens as it always did, the channel's to settle, and the line says why.
+       An address typed in the question is that token; one oddie cannot read
+       does not open, since the question already says it is a price. */
+    const tokens = deps.tokens ?? liveTokens;
+    let pin: TokenPin | null = null;
+    let byMods = "";
+    const tag = cashtagIn(cmd.question);
+    if (tag && parsePriceCall(withMint(cmd.question, tag, SHAPE_MINT))) {
+      const found = await tokens.find(tag).catch((): Found => ({ ok: false, why: "unread", asked: tag }));
+      if (found.ok) { pin = found.pin; cmd = { ...cmd, question: withMint(cmd.question, tag, found.pin.mint) }; }
+      else {
+        byMods = LONG_TAIL_COPY.byMods(found);
+        deps.log("live token left to the mods", { platform: msg.platform, channel: msg.channelId, asked: tag, why: found.why });
+      }
+    }
+    const typed = pin ? null : parsePriceCall(cmd.question);
+    if (typed && isOnchainAsset(typed.asset)) {
+      const found = await tokens.find(typed.asset).catch((): Found => ({ ok: false, why: "unread", asked: typed.asset }));
+      if (!found.ok) {
+        await sayQuiet(deps, msg, refusalLine(found), msg.messageId);
+        deps.log("live token not called", { platform: msg.platform, channel: msg.channelId, asked: typed.asset, why: found.why });
+        return "token-refused";
+      }
+      pin = found.pin;
+    }
     const running = await deps.store.current(msg.platform, msg.channelId);
     // The same question while it still takes answers is the streamer bringing it
     // back up, not a second vote. Live on 8 Oct the same candle question twice in
@@ -1389,19 +1484,22 @@ export async function handleChat(msg: ChatMessage, deps: LiveDeps): Promise<stri
     if (repeat) await deps.store.setRepeat?.(msg.platform, msg.channelId, { question: opened.question, minutes: cmd.minutes, byId: msg.senderId, byName: msg.senderName, round: 1 });
     else if (rep && !vc && !sameQuestion(rep.question, opened.question)) await deps.store.setRepeat?.(msg.platform, msg.channelId, null);
     lastSaid.set(opened.id, now);
+    // The token stays with this call, whatever trades under its ticker later.
+    if (pin) await tokens.keep(opened.id, pin).catch((e) => deps.log("live token pin not kept", { id: opened.id, err: (e as Error).message.slice(0, 200) }));
     // Read from the open on: the count can get there while the room still answers.
     if (vc) watchViewers(opened, vc, now, atOpen ?? { live: false, count: null });
     // A price call says when it settles as it opens, a viewer-count call how many are watching.
-    const settles = pc ? settlesText(pc, planFor(pc, opened.openedAt)) : watching === null ? "" : LIVE_COPY.viewersNow(watching);
-    // The coin a question was given is said whether or not the line also says when it settles.
-    const note = [coin ? LIVE_COPY.readAs(coin) : "", settles].filter(Boolean).join(" ");
+    const settles = pc ? settlesText(pin ? shownCall(pc, pin) : pc, planFor(pc, opened.openedAt)) : watching === null ? "" : LIVE_COPY.viewersNow(watching);
+    // The coin a question was given is said whether or not the line also says when it settles;
+    // a token, which one it is, by its address.
+    const note = [coin ? LIVE_COPY.readAs(coin) : "", pin ? LONG_TAIL_COPY.pinned(pin) : byMods, settles].filter(Boolean).join(" ");
     const id = await sayQuiet(deps, msg, LIVE_COPY.opened(opened.question, minutes, await deps.standingsUrl(msg.platform, msg.channelId), note));
     await pinQuiet(deps, msg, id);
     const panel = await deps.predictionOpen?.(opened, minutes).catch(() => null);
     if (panel === "too-long") await sayQuiet(deps, msg, LIVE_COPY.predictionLong, msg.messageId);
     if (repeat) await sayQuiet(deps, msg, LIVE_COPY.repeatOn);
     await sayLastWeek(deps, msg, now);
-    deps.log("live call opened", { platform: msg.platform, channel: msg.channelId, id: opened.id, minutes, price: pc?.kind ?? null, viewers: vc?.target ?? null, repeat, ...(coin ? { coin } : {}) });
+    deps.log("live call opened", { platform: msg.platform, channel: msg.channelId, id: opened.id, minutes, price: pc?.kind ?? null, viewers: vc?.target ?? null, repeat, ...(coin ? { coin } : {}), ...(pin ? { mint: pin.mint } : {}) });
     // The operator's mail (src/live/openedMail.ts): a person opened this one.
     reportOpened({ kind: "call", platform: msg.platform, channelId: msg.channelId, question: opened.question, by: msg.senderName });
     return "opened";
@@ -1611,15 +1709,32 @@ async function openRound(call: { platform: Platform; channelId: string }, rep: R
   }
   const now = deps.now();
   const { closesAt, minutes, pc } = closeFor(call.platform, rep.question, rep.minutes, now);
+  // A token's round is pinned like its first (src/live/longTail.ts); a token no
+  // longer readable ends the repeat with the reason, rather than open a round
+  // nothing can settle.
+  const tokens = deps.tokens ?? liveTokens;
+  let pin: TokenPin | null = null;
+  if (pc && isOnchainAsset(pc.asset)) {
+    const found = await tokens.find(pc.asset).catch((): Found => ({ ok: false, why: "unread", asked: pc.asset }));
+    if (!found.ok) {
+      await deps.store.setRepeat?.(call.platform, call.channelId, null).catch(() => {});
+      await sayQuiet(deps, call, refusalLine(found));
+      deps.log("live repeat ended, token not called", { platform: call.platform, channel: call.channelId, asked: pc.asset, why: found.why });
+      return;
+    }
+    pin = found.pin;
+  }
   const opened = await deps.store.open({
     platform: call.platform, channelId: call.channelId, question: rep.question,
     openedById: rep.byId, openedByName: rep.byName, openedAt: now, closesAt, timed: minutes !== null,
   }).catch(() => null);
   if (!opened) return;
+  if (pin) await tokens.keep(opened.id, pin).catch((e) => deps.log("live token pin not kept", { id: opened.id, err: (e as Error).message.slice(0, 200) }));
   const round = rep.round + 1;
   await deps.store.setRepeat?.(call.platform, call.channelId, { ...rep, round }).catch(() => {});
   lastSaid.set(opened.id, now);
-  const id = await sayQuiet(deps, call, LIVE_COPY.next(opened.question, round, minutes, pc ? settlesText(pc, planFor(pc, opened.openedAt)) : ""));
+  const settles = pc ? settlesText(pin ? shownCall(pc, pin) : pc, planFor(pc, opened.openedAt)) : "";
+  const id = await sayQuiet(deps, call, LIVE_COPY.next(opened.question, round, minutes, settles));
   await pinQuiet(deps, call, id);
   await deps.predictionOpen?.(opened, minutes).catch(() => null);
   deps.log("live call repeated", { platform: call.platform, channel: call.channelId, id: opened.id, round });

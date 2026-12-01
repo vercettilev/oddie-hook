@@ -120,6 +120,9 @@ function gtSlot(): Promise<void> {
   gtQueue = mine.catch(() => {});
   return mine;
 }
+/** The same queue for the live chat's token reads with no CoinGecko key
+ *  (src/price/coingecko.ts): one public limit, one queue. */
+export const geckoTerminalSlot = (): Promise<void> => gtSlot();
 
 /** Longer than the usual couple of goes, because a 429 here is ordinary and the
  *  alternative to waiting is telling somebody their market cannot be settled. */
