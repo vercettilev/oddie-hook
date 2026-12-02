@@ -1685,9 +1685,9 @@ html{-webkit-tap-highlight-color:transparent}
       return '<p class="msg kc"><b class="' + l[1] + '">' + esc(l[2]) + "</b>: " + esc(l[4]) + "</p>";
     }
 
-    var cur = 0, timers = [], visible = false, run = 0;
+    var cur = 0, timers = [], tick = 0, visible = false, run = 0;
     function stop() {
-      timers.forEach(clearTimeout); timers = []; run++;
+      timers.forEach(clearTimeout); timers = []; clearInterval(tick); run++;
       for (var k in vids) vids[k].pause();
     }
     function show(i, finished) {
@@ -1702,37 +1702,41 @@ html{-webkit-tap-highlight-color:transparent}
         return;
       }
       feed.innerHTML = "";
-      var sc = sceneEl.firstChild, img = sc.firstChild, v = lite ? null : clip(st.clip), t0 = 0;
-      // The story starts when its clip does, so the result is on screen when
-      // the story says it is. A clip that will not start does not hold it up:
-      // the story runs over the first frame and the result's frame comes in.
-      function go() {
-        if (t0 || me !== run) return;
-        t0 = Date.now();
-        st.lines.forEach(function (l) {
-          timers.push(setTimeout(function () { feed.insertAdjacentHTML("beforeend", msg(st.app, l)); }, l[0]));
-        });
-        timers.push(setTimeout(function () {
-          sc.classList.add("is-won");
-          if (v && !v.paused && v.currentTime > 1) return;
-          img.src = still(st.clip, true);
-          if (v && v.parentNode) v.parentNode.removeChild(v);
-        }, st.won));
-        timers.push(setTimeout(function () { show((cur + 1) % STORIES.length); }, STORY_MS));
+      var sc = sceneEl.firstChild, img = sc.firstChild, v = lite ? null : clip(st.clip);
+      var said = 0, won = false, mode = "";
+      // THE STORY RUNS ON ITS CLIP'S OWN CLOCK (2 Dec, after the first cold
+      // load on oddie.fun put the picture a second behind the chat): every
+      // line lands at its moment in the picture, and a clip that stalls holds
+      // the chat with it. A clip that has not started within 2 s, or may not
+      // play at all, is dropped for this story: the wall clock runs it over
+      // the first frame, and the frame of the result comes in at st.won.
+      function step(ms) {
+        while (said < st.lines.length && st.lines[said][0] <= ms) feed.insertAdjacentHTML("beforeend", msg(st.app, st.lines[said++]));
+        if (!won && ms >= st.won) {
+          won = true; sc.classList.add("is-won");
+          if (mode !== "clip") img.src = still(st.clip, true);
+        }
+        if (ms >= STORY_MS) show((cur + 1) % STORIES.length);
       }
-      if (!v) { go(); return; }
-      sc.insertBefore(v, img.nextSibling);
-      // A clip that starts late or stalls is put back in step with the story.
-      v.onplaying = function () {
-        if (me !== run) return;
-        if (!t0) { go(); return; }
-        var at = (Date.now() - t0) / 1000;
-        if (at < st.won / 1000 && Math.abs(v.currentTime - at) > 0.3) v.currentTime = at;
+      function wall() {
+        if (me !== run || mode) return;
+        mode = "wall";
+        if (v) { v.pause(); if (v.parentNode) v.parentNode.removeChild(v); }
+        var t0 = Date.now();
+        tick = setInterval(function () { step(Date.now() - t0); }, 100);
+      }
+      if (!v) { wall(); return; }
+      var cl = v;
+      sc.insertBefore(cl, img.nextSibling);
+      cl.onplaying = function () {
+        if (me !== run || mode) return;
+        mode = "clip";
+        tick = setInterval(function () { step(cl.ended ? STORY_MS : cl.currentTime * 1000); }, 100);
       };
-      try { v.currentTime = 0; } catch (e) { /* not loaded yet: it starts at 0 anyway */ }
-      var p = v.play();
-      if (p && p.catch) p.catch(go);
-      timers.push(setTimeout(go, 2000));
+      try { cl.currentTime = 0; } catch (e) { /* not loaded yet: it starts at 0 anyway */ }
+      var p = cl.play();
+      if (p && p.catch) p.catch(wall);
+      timers.push(setTimeout(wall, 2000));
       clip(STORIES[(i + 1) % STORIES.length].clip);
     }
 
