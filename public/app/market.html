@@ -870,6 +870,9 @@ button,.btn,[role="button"]{-webkit-user-select:none;user-select:none;-webkit-to
     return '<a class="by by--twitch" href="https://www.twitch.tv/' + encodeURIComponent(h)
       + '" target="_blank" rel="noopener noreferrer">twitch.tv/' + esc(h) + "</a>";
   }
+  function youtubeChip(o) {
+    return '<a class="by by--youtube" href="' + esc(o.url) + '" target="_blank" rel="noopener noreferrer">youtube · ' + esc(String(o.handle)) + " · live</a>";
+  }
   function xLiveChip(handle) {
     var h = String(handle);
     return '<a class="by by--xlive" href="https://x.com/' + encodeURIComponent(h)
@@ -990,6 +993,7 @@ button,.btn,[role="button"]{-webkit-user-select:none;user-select:none;-webkit-to
     else if (m.openedBy && m.openedBy.platform === "kick" && m.openedBy.handle) bits.push(kickChip(m.openedBy.handle));
     else if (m.openedBy && m.openedBy.platform === "twitch" && m.openedBy.handle) bits.push(twitchChip(m.openedBy.handle));
     else if (m.openedBy && m.openedBy.platform === "x" && m.openedBy.handle) bits.push(xLiveChip(m.openedBy.handle));
+    else if (m.openedBy && m.openedBy.platform === "youtube" && m.openedBy.handle && m.openedBy.url) bits.push(youtubeChip(m.openedBy));
     /* Cozulmus markette sayac hic eklenmiyor. Onceden asagida bir filtre
        vardi ama "closes in" ariyordu, oysa metin hep "... left" idi: filtre
        hicbir zaman hicbir sey elemiyordu ve cozulmus market de geri sayiyordu. */

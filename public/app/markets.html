@@ -619,6 +619,10 @@ button,.btn,[role="button"]{-webkit-user-select:none;user-select:none;-webkit-to
       return '<a class="by by--twitch" href="' + esc(o.url) + '" target="_blank" rel="noopener noreferrer">'
         + mark("twitch") + "twitch.tv/" + esc(o.handle) + "</a>";
     }
+    // Opened in a YouTube live chat (2 Dec): the channel, marked live.
+    if (o.platform === "youtube" && o.handle && o.url) {
+      return '<a class="by by--youtube" href="' + esc(o.url) + '" target="_blank" rel="noopener noreferrer">youtube · ' + esc(o.handle) + " · live</a>";
+    }
     // Opened in an X live chat: the streamer's X, marked live.
     if (o.platform === "x" && o.handle) {
       return '<a class="by by--x" href="' + esc(o.url) + '" target="_blank" rel="noopener noreferrer">'
@@ -649,6 +653,8 @@ button,.btn,[role="button"]{-webkit-user-select:none;user-select:none;-webkit-to
         if (o && o.platform === "kick" && o.handle) who = mark("kick") + "kick.com/" + esc(o.handle);
         else if (o && o.platform === "twitch" && o.handle) who = mark("twitch") + "twitch.tv/" + esc(o.handle);
         else if (o && o.platform === "telegram") who = mark("telegram") + (o.handle ? "@" + esc(o.handle) : "Telegram");
+        else if (o && o.platform === "youtube" && o.handle) who = "youtube · " + esc(o.handle);
+        else if (o && o.platform === "x" && o.handle) who = mark("x") + "@" + esc(o.handle) + " · live";
         else if (m.taggedBy) who = mark("x") + "@" + esc(String(m.taggedBy).replace(/^@+/, ""));
         else who = "";
         var sol = poolSol(m);

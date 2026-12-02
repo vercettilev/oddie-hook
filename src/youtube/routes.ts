@@ -27,6 +27,8 @@ import { ownerCookie, ownerKeyFromEnv, ownerToken } from "../live/owner.js";
 import { paced, patiently } from "../live/pace.js";
 import { creditInvite } from "../live/referrals.js";
 import { channelById, channelBySlug, liveStore, saveChannel, type LiveChannel } from "../store/live.js";
+import { openFromChat, type ChatMarketDeps } from "../live/claims.js";
+import { youtubeChatSource } from "../store/markets.js";
 
 /** Everything oddie asks of Google, in one place: the tests replace it. */
 export interface YouTubeApi {
@@ -186,12 +188,21 @@ const spent = (e: unknown) => ["quotaExceeded", "dailyLimitExceeded", "rateLimit
 
 /* ------------------------------------------------------------ engine -- */
 
+/** The market door's own parts (src/live/claims.ts), as server.ts builds them for every stream. */
+export type YouTubeMarkets = Omit<ChatMarketDeps, "sourceFor" | "say">;
+
 /**
  * The engine's hands on YouTube. Every line goes out from oddie's channel into
  * the chat the watcher found, cut to YouTube's 200 characters, a second apart.
- * No pins (the API has none for a bot), no market, and no link in any line.
+ * No pins (the API has none for a bot), and no standings link.
+ *
+ * REAL MARKETS (Lev, 2 Dec: "hem youtube hem x hem kick hem twitch te real
+ * money markets"). With `markets`, !oddie opens one as it does on Kick and
+ * Twitch, its line carrying the market's link (a channel that blocks links in
+ * chat shows it only once @oddiefun is a moderator, which its page asks for),
+ * and only after the streamer said !markets on (src/store/live.ts marketsOn).
  */
-export function youtubeEngineDeps(d: { log: Log }, api: YouTubeApi = youtubeApi): LiveDeps {
+export function youtubeEngineDeps(d: { log: Log; markets?: YouTubeMarkets }, api: YouTubeApi = youtubeApi): LiveDeps {
   const say = async (_p: unknown, channelId: string, text: string): Promise<string | void> => {
     const chat = liveChats.get(channelId);
     if (!chat) return;   // off air: there is no chat to say it in
@@ -220,7 +231,12 @@ export function youtubeEngineDeps(d: { log: Log }, api: YouTubeApi = youtubeApi)
     say,
     standingsUrl: async () => "",
     streamLive: async (_p, channelId) => (onAir.has(channelId) ? onAir.get(channelId)! : null),
-    votesOnly: true,
+    market: d.markets ? (msg, claim) => openFromChat(msg, claim, {
+      ...d.markets!,
+      sourceFor: (m) => youtubeChatSource(m.channelSlug || m.channelId, m.messageId),
+      say: async (m, text) => { await say("youtube", m.channelId, text); },
+    }) : undefined,
+    votesOnly: !d.markets,
     log: d.log,
   };
 }

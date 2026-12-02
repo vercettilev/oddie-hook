@@ -237,7 +237,7 @@ const kickConnect = async (cookie?: string) => {
   const xr = await get(`/api/auth/twitter/callback?state=${stateOf(xgo.headers.get("location"))}&code=streamer`, refCookie("kick", "1001"));
   const xref = await referralOf("x", xWho.id);
   const xset = xr.headers.get("set-cookie") ?? "";
-  check("X Live: a new channel is the inviting channel's", xr.headers.get("location") === "https://app.oddie.fun/live/x/NewOnX?added=1"
+  check("X Live: a new channel is the inviting channel's", xr.headers.get("location") === "https://app.oddie.fun/live/x/NewOnX?connected=1"
     && xref?.referrerPlatform === "kick" && xref.referrerId === "1001", `${xr.headers.get("location")} ${JSON.stringify(xref)}`);
   check("...and X's sign-in now leaves the owner cookie, on the shared domain its page on the app's host can see",
     xset.startsWith(`${ownerCookieName("x")}=`) && /Path=\/api\/live\/x;/.test(xset) && /HttpOnly/.test(xset) && /Domain=\.oddie\.fun/.test(xset), xset);

@@ -8,7 +8,9 @@
 
 import type { AddressInfo } from "node:net";
 import express from "express";
-import { _resetLive, LIVE_COPY } from "../src/live/calls.js";
+import { _resetLive, handleChat, LIVE_COPY, type ChatMessage } from "../src/live/calls.js";
+import { claimMention, settleMention, sourceUrlKind, streamOpenedSlugs, streamOpenerOf } from "../src/store/markets.js";
+import type { Extraction } from "../src/matching/extractClaim.js";
 import { liveStore, saveChannel, channelById, _resetLiveStore } from "../src/store/live.js";
 import { chatFromYouTube, jsonSplitter, parseChannelRef, splitForChat, CHAT_MAX, YouTubeError, type ChannelRef, type ChatPage, type LiveVideo, type YouTubeChannel } from "../src/youtube/client.js";
 import { youtubeRouter, youtubeEngineDeps, watchYouTube, _resetYouTube, _readers, type YouTubeApi } from "../src/youtube/routes.js";
@@ -353,6 +355,45 @@ console.log("\nwhen YouTube says no");
   const next = await watchYouTube({ engine, log, api });
   check("the day's quota spent: the watcher rests instead of asking again", out.live === 0 && next.live === 0 && _readers().length === 0
     && logs.some((l) => l.includes("quota spent")));
+}
+
+console.log("\nYouTube: real markets once the streamer says !markets on (Lev, 2 Dec)");
+{
+  const CH = "UCmarkets00000000000000001";
+  await saveChannel({ platform: "youtube", channelId: CH, slug: "marketsdemo", name: "Markets Demo", avatar: null,
+    accessToken: null, refreshToken: null, tokenExpiresAt: null, active: true });
+  const opened: Array<{ openerId: string; sourceUrl: string }> = [];
+  const good = { question: "Will BTC close above $150k on Friday?", resolution_criteria: "CoinGecko daily close.", price_claim: null,
+    close_time: "2026-12-04T23:59:00Z", close_time_inferred: false, category: "Crypto", resolvability: "clean",
+    appropriate: true, reason: "clean", hook: "BTC to 150k by Friday?" } as unknown as Extraction;
+  const eng = youtubeEngineDeps({ log: () => {}, markets: {
+    extract: async () => good,
+    existingMarket: async () => null,
+    openMarket: async (i) => { opened.push({ openerId: i.openerId, sourceUrl: i.sourceUrl }); return { ok: true, slug: "yt-btc" } as never; },
+    claim: (k, a) => claimMention(k, a),
+    settle: (k, o, x) => settleMention(k, o, x),
+    openedToday: async () => 0,
+    dailyCap: 5,
+    baseUrl: "https://app.oddie.fun",
+    log: () => {},
+  } }, api);
+  let k = 0;
+  const line = (text: string, from: { id: string; owner?: boolean; mod?: boolean } = { id: "UCviewer0000000000000001" }): ChatMessage => ({
+    platform: "youtube", channelId: CH, messageId: `yt-mk-${++k}`, senderId: from.id, senderName: from.id === CH ? "Markets Demo" : "viewer",
+    canRun: Boolean(from.owner || from.mod), text, channelSlug: "marketsdemo",
+  });
+  check("with markets the YouTube door is open", !!eng.market && eng.votesOnly === false);
+  check("a channel starts with markets off: a viewer's !oddie opens nothing",
+    (await liveStore.marketsOn!("youtube", CH)) === false && (await handleChat(line("!oddie BTC closes above 150k on Friday"), eng)) === "votes-only" && opened.length === 0);
+  check("a mod cannot turn them on, the streamer can",
+    (await handleChat(line("!markets on", { id: "UCmod00000000000000000001", mod: true }), eng)) === "markets-owner"
+    && (await handleChat(line("!markets on", { id: CH, owner: true }), eng)) === "markets-on" && (await liveStore.marketsOn!("youtube", CH)) === true);
+  const out = await handleChat(line("!oddie BTC closes above 150k on Friday"), eng);
+  check("then a viewer's !oddie opens a real market the CHANNEL opened, from a YouTube chat source",
+    out === "market-opened" && opened[0]?.openerId === `youtube:${CH}` && sourceUrlKind(opened[0]?.sourceUrl) === "youtube"
+    && (await streamOpenerOf("yt-btc")) === `youtube:${CH}` && (await streamOpenedSlugs("youtube", CH)).includes("yt-btc"), JSON.stringify(opened));
+  check("!matches still says where match calls run: YouTube's stream is never read",
+    (await handleChat(line("!matches off", { id: CH, owner: true }), eng)) === "matches-elsewhere");
 }
 
 _resetYouTube();

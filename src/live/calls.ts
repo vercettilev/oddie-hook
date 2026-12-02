@@ -1296,7 +1296,8 @@ export async function handleChat(msg: ChatMessage, deps: LiveDeps): Promise<stri
   if (cmd.kind === "matches") {
     // YouTube's stream is never read. X Live runs votes too, but its screen
     // is read (src/live/screenCalls.ts), so its streamer can turn that off.
-    if (deps.votesOnly && msg.platform === "youtube") { await sayQuiet(deps, msg, LIVE_COPY.matchesElsewhere, msg.messageId); return "matches-elsewhere"; }
+    // YouTube's stream is never read, markets or not.
+    if (msg.platform === "youtube") { await sayQuiet(deps, msg, LIVE_COPY.matchesElsewhere, msg.messageId); return "matches-elsewhere"; }
     if (/^(off|stop|no)$/i.test(cmd.arg)) {
       await deps.store.setMatchCalls(msg.platform, msg.channelId, false);
       await sayQuiet(deps, msg, LIVE_COPY.matchesOff, msg.messageId);

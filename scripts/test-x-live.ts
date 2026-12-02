@@ -13,10 +13,11 @@ import { _resetLive, settleOnScreen } from "../src/live/calls.js";
 import { liveStore, channelById, saveChannel, _resetLiveStore } from "../src/store/live.js";
 import {
   chatFromX, onXEvent, xEngineDeps, xLiveApi, xLiveRouter, _liveIn, _resetXLive, X_CHAT_MAX,
-  type XActivityEvent, type XLiveApi, type XVoice,
+  type XActivityEvent, type XLiveApi, type XMarkets, type XVoice,
 } from "../src/x/live.js";
 import { accessToken, adoptTokens, BOT_SCOPES, _resetTokenCache } from "../src/x/client.js";
-import { botStateGet, xLiveChatSource, sourceUrlKind, sourcePostKey, isWebSourceUrl } from "../src/store/markets.js";
+import { botStateGet, xLiveChatSource, sourceUrlKind, sourcePostKey, isWebSourceUrl, claimMention, settleMention, streamOpenedSlugs, streamThreadsForSlug } from "../src/store/markets.js";
+import type { Extraction } from "../src/matching/extractClaim.js";
 import { ownerCookieName } from "../src/live/owner.js";
 import { _setPace } from "../src/live/pace.js";
 
@@ -124,7 +125,7 @@ console.log("\na streamer connects");
   const s = { authorize: new URL(firstLoc), back: cb.headers.get("location") ?? "" };
   const scope = s.authorize.searchParams.get("scope") ?? "";
   check("the streamer is asked to let oddie read chat, not to write", /broadcast\.read/.test(scope) && !/broadcast\.write/.test(scope));
-  check("they land on their page, which says how to open a vote", s.back.endsWith("/live/x/AleksaFlamingo?added=1"), s.back);
+  check("they land on their page, which offers calls and, once !markets on, the wallet their 2% goes to (2 Dec)", s.back.endsWith("/live/x/AleksaFlamingo?connected=1"), s.back);
   const cookie = cb.headers.get("set-cookie") ?? "";
   // The owner cookie is back for the channel's own invite link (src/live/referrals.ts, 3 Nov).
   check("...with X's owner cookie, for the channel's own invite link", cookie.startsWith(`${ownerCookieName("x")}=`) && /Path=\/api\/live\/x;/.test(cookie), cookie);
@@ -286,6 +287,48 @@ console.log("\nX live: votes, no market, no link (its chat refuses links, Lev's 
   check("the channel page shows it under the settled call", /r\.frame \? '<figure class="res__f">/.test(page) && page.includes("What Oddie saw when it settled this"));
   const said = sent.slice(s0).map((x) => x.text);
   check("not one of those lines carries a link, and each fits X's 140", said.length >= 3 && said.every((t) => noLink(t) && t.length <= X_CHAT_MAX), said.join(" | "));
+}
+
+console.log("\nX live: real markets once the streamer says !markets on (Lev, 2 Dec), every line still link-free");
+{
+  const opened: Array<{ openerId: string; sourceUrl: string }> = [];
+  const good = { question: "Will BTC close above $120k on Friday?", resolution_criteria: "CoinGecko daily close.", price_claim: null,
+    close_time: "2026-12-04T23:59:00Z", close_time_inferred: false, category: "Crypto", resolvability: "clean",
+    appropriate: true, reason: "clean", hook: "BTC to 120k by Friday?" } as unknown as Extraction;
+  const markets: XMarkets = {
+    extract: async () => good,
+    existingMarket: async () => null,
+    openMarket: async (i) => { opened.push({ openerId: i.openerId, sourceUrl: i.sourceUrl }); return { ok: true, slug: "x-btc" } as never; },
+    claim: (k, a) => claimMention(k, a),
+    settle: (k, o, x) => settleMention(k, o, x),
+    openedToday: async () => 0,
+    dailyCap: 5,
+    baseUrl: "https://app.oddie.fun",
+    log: () => {},
+  };
+  const eng = xEngineDeps({ log, markets }, api, voice);
+  const w = { engine: eng, log, voice };
+  const host = { id: STREAMER, username: "AleksaFlamingo" };
+  const on = { broadcast_id: "2nNewBroadcast" };
+  check("with markets the X door is open, and still no standings link", !!eng.market && eng.votesOnly === false && (await eng.standingsUrl("x", STREAMER)) === "");
+  check("a channel made when X ran votes only starts with markets off, whatever its row says",
+    (await channelById("x", STREAMER))?.markets !== false && (await liveStore.marketsOn!("x", STREAMER)) === false);
+  check("...so a viewer's !oddie opens nothing (a recorded show never gets one it did not ask for)",
+    (await onXEvent(chat("!oddie BTC closes above 120k on Friday", undefined, on), w)) === "votes-only" && opened.length === 0);
+  check("only the host turns them on", (await onXEvent(chat("!markets on", { id: MOD, username: "mod" }, { ...on, is_moderator: true }), w)) === "markets-owner"
+    && (await onXEvent(chat("!markets on", host, on), w)) === "markets-on" && (await liveStore.marketsOn!("x", STREAMER)) === true);
+  const s0 = sent.length;
+  const out = await onXEvent(chat("!oddie BTC closes above 120k on Friday", undefined, on), w);
+  const said = sent.slice(s0).map((x) => x.text).join("");
+  check("then a viewer's !oddie opens a real market the CHANNEL opened", out === "market-opened" && opened[0]?.openerId === `x:${STREAMER}`
+    && sourceUrlKind(opened[0]?.sourceUrl) === "xlive", JSON.stringify(opened));
+  check("...and the line names where it lives instead of linking it, with the channel's 2%",
+    noLink(said) && said.includes("@AleksaFlamingo's page on Oddie") && said.includes("earns 2% of the pool")
+    && sent.slice(s0).every((x) => x.text.length <= X_CHAT_MAX), said);
+  check("the channel's markets and result thread are read off the ledger",
+    (await streamOpenedSlugs("x", STREAMER)).includes("x-btc") && (await streamThreadsForSlug("x", "x-btc"))[0]?.channelId === STREAMER);
+  check("a mod may turn them off again", (await onXEvent(chat("!markets off", { id: MOD, username: "mod" }, { ...on, is_moderator: true }), w)) === "markets-off"
+    && (await liveStore.marketsOn!("x", STREAMER)) === false);
 }
 
 console.log("\n@oddiefun's one token chain (src/x/client.ts)");

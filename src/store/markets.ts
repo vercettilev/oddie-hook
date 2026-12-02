@@ -3839,7 +3839,7 @@ export function handleFromSourceUrl(url: string | null | undefined): string | nu
  * and is deliberately narrow. This decides whether we will show the market at
  * all, and is allowed to be wider.
  */
-export type SourceKind = "x" | "telegram" | "kick" | "twitch" | "xlive";
+export type SourceKind = "x" | "telegram" | "kick" | "twitch" | "xlive" | "youtube";
 /**
  * A TELEGRAM MESSAGE WITH NO PUBLIC LINK: a private chat, which is where guest
  * mode lets the bot be tagged, and a basic group, which is what two friends get
@@ -3896,6 +3896,19 @@ export const xLiveChatSource = (username: string, messageId: string): string => 
   return `xlive-chat:${name}/${id}`;
 };
 
+/**
+ * A YOUTUBE LIVE CHAT MESSAGE (src/youtube, Lev 2 Dec: real markets on every
+ * platform). The same shape again: `youtube-chat:<channel slug>/<message id>`,
+ * the id hashed (YouTube's are long base64). Never printed as a link.
+ */
+export const YOUTUBE_CHAT_SOURCE = /^youtube-chat:([a-z0-9_.-]{1,64})\/([0-9a-f-]{8,64})$/i;
+export const youtubeChatSource = (channelSlug: string, messageId: string): string => {
+  const slug = channelSlug.toLowerCase().replace(/[^a-z0-9_.-]/g, "").slice(0, 64) || "channel";
+  const id = /^[0-9a-f-]{8,64}$/i.test(messageId) ? messageId.toLowerCase()
+    : createHash("sha256").update(messageId).digest("hex").slice(0, 32);
+  return `youtube-chat:${slug}/${id}`;
+};
+
 /** Only a real web link is ever printed as a link. */
 export const isWebSourceUrl = (url: string | null | undefined): boolean =>
   typeof url === "string" && /^https?:\/\//i.test(url);
@@ -3906,6 +3919,7 @@ export function sourceUrlKind(url: string | null | undefined): SourceKind | null
   if (KICK_CHAT_SOURCE.test(String(url))) return "kick";
   if (TWITCH_CHAT_SOURCE.test(String(url))) return "twitch";
   if (XLIVE_CHAT_SOURCE.test(String(url))) return "xlive";
+  if (YOUTUBE_CHAT_SOURCE.test(String(url))) return "youtube";
   let u: URL;
   try { u = new URL(String(url)); } catch { return null; }
   if (u.protocol !== "https:" && u.protocol !== "http:") return null;
@@ -3956,6 +3970,8 @@ export function sourcePostKey(url: string | null | undefined): string | null {
   // Never "x:": that prefix is a tweet id, and the resolution would quote it.
   const xlive = XLIVE_CHAT_SOURCE.exec(String(url));
   if (xlive) return `xlive:${xlive[2].toLowerCase()}`;
+  const yt = YOUTUBE_CHAT_SOURCE.exec(String(url));
+  if (yt) return `youtube:${yt[2].toLowerCase()}`;
   const u = new URL(String(url));
   if (kind === "x") {
     const id = /\/status\/(\d+)/.exec(u.pathname)?.[1];
@@ -5389,7 +5405,7 @@ export async function tgThreadsForSlug(slug: string): Promise<Array<{ key: strin
 
 /** A stream platform, as it prefixes the ledger key: <platform>:<channel id>:<message id>.
  *  "x" is X live chat (src/x/live.ts); a tweet's ledger key is its bare id, never "x:". */
-export type StreamPlatform = "kick" | "twitch" | "x";
+export type StreamPlatform = "kick" | "twitch" | "x" | "youtube";
 
 /** The channels of one platform a market was opened from, for its result. */
 export async function streamThreadsForSlug(platform: StreamPlatform, slug: string): Promise<Array<{ channelId: string; messageId: string }>> {
@@ -5471,7 +5487,7 @@ export async function streamOpenedMarkets(platform: StreamPlatform, channelId: s
 export async function streamOpenerOf(slug: string): Promise<string | null> {
   if (!slug) return null;
   let key: string | null = null;
-  const stream = (k: string) => k.startsWith("kick:") || k.startsWith("twitch:") || k.startsWith("x:");
+  const stream = (k: string) => k.startsWith("kick:") || k.startsWith("twitch:") || k.startsWith("x:") || k.startsWith("youtube:");
   if (!PERSISTENT) {
     key = [...memMentions.values()].find((m) =>
       m.slug === slug && m.outcome === "replied" && m.reason === "opened" && stream(m.tweetId))?.tweetId ?? null;
@@ -5479,14 +5495,14 @@ export async function streamOpenerOf(slug: string): Promise<string | null> {
     await ensureSchema();
     const { rows } = await db().query<{ tweet_id: string }>(
       `SELECT tweet_id FROM x_mention
-        WHERE slug = $1 AND outcome = 'replied' AND reason = 'opened' AND (tweet_id LIKE 'kick:%' OR tweet_id LIKE 'twitch:%' OR tweet_id LIKE 'x:%')
+        WHERE slug = $1 AND outcome = 'replied' AND reason = 'opened' AND (tweet_id LIKE 'kick:%' OR tweet_id LIKE 'twitch:%' OR tweet_id LIKE 'x:%' OR tweet_id LIKE 'youtube:%')
         ORDER BY at ASC LIMIT 1`,
       [slug],
     );
     key = rows[0]?.tweet_id ?? null;
   }
   if (!key) return null;
-  const platform: StreamPlatform = key.startsWith("twitch:") ? "twitch" : key.startsWith("x:") ? "x" : "kick";
+  const platform: StreamPlatform = key.startsWith("twitch:") ? "twitch" : key.startsWith("x:") ? "x" : key.startsWith("youtube:") ? "youtube" : "kick";
   const channel = channelOfKey(platform, key);
   return channel ? `${platform}:${channel}` : null;
 }

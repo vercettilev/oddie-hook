@@ -388,8 +388,9 @@ h2{font-family:var(--display);font-weight:400;font-size:16px;letter-spacing:.04e
 .add--x{background:#020302;color:#FBFCF4;border-color:#FBFCF4}
 @media (hover:hover){.add--x:hover{background:#1a1b18}}
 .note{margin:14px 0 0;font-family:var(--mono);font-size:12px;font-weight:700;letter-spacing:.06em;color:var(--pink)}
-/* YOUTUBE: votes only, so no wallet and no sign-in. The streamer pastes their
-   channel's link and that is the whole setup. */
+/* YOUTUBE: no sign-in. The streamer pastes their channel's link and that is the
+   whole setup; real markets wait for their !markets on in chat (2 Dec), and a
+   2% card for a YouTube owner sign-in, later. */
 .add--yt{background:#FF0033;color:#fff;cursor:pointer;touch-action:manipulation}
 @media (hover:hover){.add--yt:hover{background:#FF3358}}
 .add--yt:disabled{opacity:.6;cursor:progress}
@@ -647,8 +648,8 @@ button,.btn,[role="button"]{-webkit-user-select:none;user-select:none;-webkit-to
   function kicker() { return '<p class="own__k">' + (justConnected ? "oddie is in your chat" : "Your channel") + "</p>"; }
   function ownSay(t) { var e = document.getElementById("own-e"); if (e) e.textContent = t; }
 
-  /* YOUTUBE, right after the link was pasted: votes only, so no wallet. What
-     is left is all on their side: go live and open a vote. */
+  /* YOUTUBE, right after the link was pasted: no wallet yet (no owner sign-in).
+     What is left is all on their side: go live, open a vote, !markets on for real markets. */
   var voiceJustConnected = new URLSearchParams(location.search).get("voice") === "1";
   var ytAdded = new URLSearchParams(location.search).get("added") === "1";
   if (ytAdded) { try { history.replaceState(null, "", location.pathname); } catch (_) { /* the card still shows */ } }
@@ -658,7 +659,8 @@ button,.btn,[role="button"]{-webkit-user-select:none;user-select:none;-webkit-to
     return '<section class="own own--yt" aria-labelledby="own-t"><p class="own__k">oddie is set for your channel</p>'
       + '<h2 class="own__t" id="own-t">Go live and open a vote</h2>'
       + '<p class="own__p">Type <code>!call will I win this round?</code> in your chat. Chat answers <code>!yes</code> or <code>!no</code>, and <code>!call yes</code> or <code>!call no</code> settles it.</p>'
-      + '<p class="own__p">oddie joins public streams a few minutes after they start and answers as <b>@oddiefun</b>. For replies that skip slow mode and filters, add @oddiefun as a moderator in YouTube Studio, under Settings, then Community.</p></section>';
+      + '<p class="own__p">oddie joins public streams a few minutes after they start and answers as <b>@oddiefun</b>. For replies that skip slow mode and filters, add @oddiefun as a moderator in YouTube Studio, under Settings, then Community.</p>'
+      + '<p class="own__p">Real markets are off in your chat. Type <code>!markets on</code> there and anybody can open one with <code>!oddie</code>.</p></section>';
   }
 
   /* X, right after the streamer signed in: votes, like YouTube, and its screen is read. */
@@ -684,8 +686,9 @@ button,.btn,[role="button"]{-webkit-user-select:none;user-select:none;-webkit-to
 
   function paintOwner() {
     if (!ownEl) return;
-    // X and YouTube pay no 2%: their owner's card is the invite, under the steps.
-    if (!owner || P === "youtube" || P === "x") {
+    // YouTube's streamer has no sign-in to collect a 2% with yet: their card is the invite, under the steps.
+    // X is Kick's and Twitch's again (2 Dec): calls only until !markets on, then the wallet.
+    if (!owner || P === "youtube") {
       ownEl.innerHTML = (P === "youtube" ? youtubeSteps() : P === "x" ? xSteps() : "") + inviteCard(); wireInvite(); return;
     }
     if (owner.callsOnly) {

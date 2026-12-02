@@ -14,7 +14,10 @@
  * not a way into anybody's chat.
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { storeDb, storeSchema, STORE_PERSISTENT } from "./markets.js";
+import { botStateGet, botStateSet, storeDb, storeSchema, STORE_PERSISTENT } from "./markets.js";
+
+/** Where an X or YouTube channel's own !markets answer is kept (marketsOn). */
+const marketsOptKey = (platform: Platform, channelId: string): string => `live_markets:${platform}:${channelId}`;
 import { pointsAt, weekStart, type CallerRecord, type LiveCall, type LiveStore, type OddieCall, type OddieMore, type Platform, type PracticeOpen, type Repeat, type Side, type Tally, type Winner } from "../live/calls.js";
 import type { PastCall } from "../live/oddieRecord.js";
 
@@ -640,12 +643,20 @@ export const liveStore: LiveStore = {
     await schema();
     await storeDb().query(`UPDATE live_channel SET match_calls = $3 WHERE platform = $1 AND channel_id = $2`, [platform, channelId, on]);
   },
-  /* !markets on / off. A channel oddie does not know keeps the old answer: markets on. */
+  /* !markets on / off. A channel oddie does not know keeps the old answer: markets on.
+     X AND YOUTUBE (Lev 2 Dec: real markets on every platform) are the other way
+     round: off until the streamer says !markets on. Their channels were made
+     with the column's old default, true, when those chats ran votes only, so
+     their answer is kept apart, in bot_state, and only !markets writes it: a
+     recorded show (Showdown, Solana Gaming) never gets a market it did not ask
+     for. */
   async marketsOn(platform, channelId) {
+    if (platform === "x" || platform === "youtube") return (await botStateGet(marketsOptKey(platform, channelId)).catch(() => null)) === "on";
     const ch = await channelById(platform, channelId);
     return ch?.markets !== false;
   },
   async setMarkets(platform, channelId, on) {
+    if (platform === "x" || platform === "youtube") await botStateSet(marketsOptKey(platform, channelId), on ? "on" : "off");
     if (!STORE_PERSISTENT) {
       const c = memChannels.get(ck(platform, channelId));
       if (c) c.markets = on;

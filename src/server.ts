@@ -17,7 +17,7 @@ import { stakedInVault } from "./chain/oddieChain.js";
 import { sweepSwsol } from "./swsolSweep.js";
 import { readVaultHoldings, parkVault, unparkVault, swsolProgramSlot } from "./chain/oddieChain.js";
 import { type CommunityMarket, createSlug, getSlug, placeCall, leaderboard, recordEvent, slugFor, ensureHandle, settleMarket, crowdSplits, getShareCall, communityPlayerCounts, MARKET_FORMING_MIN, metricsSummary, deviceForHandle, surfacersFor, homeActivity, notifyClosingSoon, CALL_COST, botStateGet, PERSISTENT } from "./store/markets.js";
-import { mentionCandidates, markMentioned, dismissMention, mintShareTokenForMention, addToAllowlist, allowlistRows, settleMention, claimMention, kickThreadsForSlug, KICK_CHAT_SOURCE, kickOpenedSlugs, kickOpenerOf, kickChannelMarkets, TWITCH_CHAT_SOURCE, XLIVE_CHAT_SOURCE, streamThreadsForSlug, streamOpenedSlugs, streamChannelMarkets } from "./store/markets.js";
+import { mentionCandidates, markMentioned, dismissMention, mintShareTokenForMention, addToAllowlist, allowlistRows, settleMention, claimMention, kickThreadsForSlug, KICK_CHAT_SOURCE, kickOpenedSlugs, kickOpenerOf, kickChannelMarkets, TWITCH_CHAT_SOURCE, XLIVE_CHAT_SOURCE, YOUTUBE_CHAT_SOURCE, streamThreadsForSlug, streamOpenedSlugs, streamChannelMarkets } from "./store/markets.js";
 import { openerCandidates, isTelegramPayoutWallet, tgThreadsForSlug, tgGuestTriesToday, isWebSourceUrl, recordBetNotices, betNoticesFor, unseenBetNoticeCount, markBetNoticesSeen, tgUserForWallet, botStateSet, AVATARS, profileFor, saveProfile, usernameState, normUsername, defaultAvatar, publicNameForWallet, type OddieProfile,
   canonicalForWallet, canonicalForIdentity, personByUsername, setFollow, isFollowing, followCounts, followersOf, recordSocialEvent,
   eventsBy, followeesOf, markFeedSeen, feedSeenAt, peopleToFollow, reachFor, openerProfile, backfillSocialEvents, ensureProfile, ensureProfilesForAll, parkedMentionRows, tgIdForHandle, boardPeople, walletsOfPerson, type SocialEvent, type FeedItem, type PublicPerson } from "./store/markets.js";
@@ -2041,8 +2041,11 @@ app.use(twitchRouter({
     nameMarkets: async (channelId, wallet) => nameOpenedMarkets(await streamOpenedSlugs("twitch", channelId).catch(() => [] as string[]), wallet),
   },
 }));
-/* YOUTUBE (src/youtube): votes only, no market and no 2%, so the page has no
-   payout and no market list. The watcher below finds streams and reads chats. */
+/* YOUTUBE (src/youtube): votes, and real markets once the streamer says
+   !markets on (Lev, 2 Dec). Its page lists the channel's markets; a 2% card
+   waits for a YouTube owner sign-in (the streamer only pasted a link), so the
+   2% accrues to youtube:<channel id> until then. The watcher below finds
+   streams and reads chats. */
 app.use(youtubeRouter({
   appBaseUrl: APP_BASE_URL,
   pageHtml: () => stampApp(LIVE_HTML),
@@ -2050,12 +2053,15 @@ app.use(youtubeRouter({
   pageOpen: (req) => appOpenFor(req),
   pageClosed: (res) => appClosed(res),
   log: liveLog,
+  channelMarkets: (channelId, limit) => streamChannelMarkets("youtube", channelId, limit),
 }));
-/* X LIVE (src/x/live.ts): votes, settled by the streamer or off the screen.
-   Its live chat takes no link, so no market and no 2% there (16 Oct). A
-   streamer signs in with X once; every broadcast they own sends its chat over
-   the app's activity stream. Both sign-ins come back through X's one
-   registered callback. */
+/* X LIVE (src/x/live.ts): votes settled by the streamer or off the screen,
+   and real markets again once the streamer says !markets on (Lev, 2 Dec). Its
+   live chat takes no link, so a market line names the channel's page on Oddie
+   instead (src/live/claims.ts linkFree), and the channel's 2% is exactly
+   Kick's and Twitch's. A streamer signs in with X once; every broadcast they
+   own sends its chat over the app's activity stream. Both sign-ins come back
+   through X's one registered callback. */
 const xLive = xLiveRouter({
   appBaseUrl: APP_BASE_URL,
   redirectUri: redirectUri(BASE_URL, "twitter"),
@@ -2064,6 +2070,15 @@ const xLive = xLiveRouter({
   pageOpen: (req) => appOpenFor(req),
   pageClosed: (res) => appClosed(res),
   log: liveLog,
+  channelMarkets: (channelId, limit) => streamChannelMarkets("x", channelId, limit),
+  // A channel's 2%: the person is x:<X user id>, otherwise exactly Kick's.
+  payout: {
+    domain: (req) => walletDomain(req),
+    wallet: (personId) => personWallet(personId),
+    setWallet: (personId, wallet) => setPersonWallet(personId, wallet),
+    openedSlugs: (channelId) => streamOpenedSlugs("x", channelId),
+    nameMarkets: async (channelId, wallet) => nameOpenedMarkets(await streamOpenedSlugs("x", channelId).catch(() => [] as string[]), wallet),
+  },
 });
 app.use(xLive.router);
 /* THE LEADERBOARD'S ROWS: points from the votes in every stream chat (Lev,
@@ -2103,9 +2118,9 @@ app.get("/api/live/me", async (req, res) => {
 if (kickConfigured() || twitchConfigured() || youtubeConfigured() || xLiveConfigured()) {
   const kickEng = kickEngineDeps({ appBaseUrl: APP_BASE_URL, log: liveLog, markets: kickMarkets });
   const twEng = twitchEngineDeps({ appBaseUrl: APP_BASE_URL, log: liveLog, markets: kickMarkets });
-  const ytEng = youtubeEngineDeps({ log: liveLog });
-  // X Live runs votes: its chat refuses any line with a link (src/x/live.ts).
-  const xEng = xEngineDeps({ log: liveLog });
+  // Real markets on every platform (Lev, 2 Dec), each chat's own way: X's line names the market's page, it never links it.
+  const ytEng = youtubeEngineDeps({ log: liveLog, markets: kickMarkets });
+  const xEng = xEngineDeps({ log: liveLog, markets: kickMarkets });
   const engOf = (p: Platform): LiveDeps => (p === "twitch" ? twEng : p === "youtube" ? ytEng : p === "x" ? xEng : kickEng);
   const clock: LiveDeps = {
     ...kickEng,
@@ -4513,7 +4528,7 @@ function marketPayload(slug: string, detail: { question: string; closesAt: strin
   };
 }
 
-interface OpenedBy { platform: "kick" | "twitch" | "telegram" | "x"; handle: string | null; url: string | null }
+interface OpenedBy { platform: "kick" | "twitch" | "telegram" | "x" | "youtube"; handle: string | null; url: string | null }
 /** Where a market was opened, when that was not X: the Kick channel (public,
  *  it is the channel's name) or the Telegram opener's @name. One definition
  *  for the list card and the market page, so the two chips cannot disagree. */
@@ -4536,6 +4551,13 @@ async function openedByFor(slug: string, sourceUrl: string | null | undefined): 
   if (kind === "xlive") {
     const m = XLIVE_CHAT_SOURCE.exec(String(sourceUrl));
     return m ? { platform: "x", handle: m[1], url: `https://x.com/${m[1]}` } : null;
+  }
+  // A YouTube live chat (2 Dec): the channel by its handle, or by its id when it has none.
+  if (kind === "youtube") {
+    const m = YOUTUBE_CHAT_SOURCE.exec(String(sourceUrl));
+    if (!m) return null;
+    const url = /^uc[a-z0-9_-]{20,}$/i.test(m[1]) ? `https://www.youtube.com/channel/${m[1]}` : `https://www.youtube.com/@${m[1]}`;
+    return { platform: "youtube", handle: m[1], url };
   }
   return null;
 }
@@ -5299,6 +5321,39 @@ async function resolveCommunityMarket(slug: string, outcome: "yes" | "no"): Prom
       for (const t of threads) {
         await eng.say("twitch", t.channelId, text, t.messageId)
           .catch((e) => liveLog("twitch result not delivered", { slug, channel: t.channelId, err: (e as Error).message }));
+      }
+    }).catch(() => {});
+  }
+  /* AND ON YOUTUBE (2 Dec), while the stream that opened it is still live:
+     a chat that ended has nowhere to say it. */
+  if (youtubeConfigured()) {
+    void chainDone.then(async () => {
+      const threads = await streamThreadsForSlug("youtube", slug).catch(() => []);
+      if (!threads.length) return;
+      const d = await communityMarketDetail(slug).catch(() => null);
+      const headline = d ? foldIds(d.hook || d.question) : slug;
+      const text = `It's ${outcome.toUpperCase()}: "${headline}" Winners collect at ${APP_BASE_URL}/m/${slug}`;
+      const eng = youtubeEngineDeps({ log: liveLog });
+      for (const t of threads) {
+        await eng.say("youtube", t.channelId, text)
+          .catch((e) => liveLog("youtube result not delivered", { slug, channel: t.channelId, err: (e as Error).message }));
+      }
+    }).catch(() => {});
+  }
+  /* AND IN X LIVE CHAT (2 Dec), link-free: X refuses any line with a link
+     (16 Oct), so winners are told where, not linked. Only while that stream is live. */
+  if (xLiveConfigured()) {
+    void chainDone.then(async () => {
+      const threads = await streamThreadsForSlug("x", slug).catch(() => []);
+      if (!threads.length) return;
+      const d = await communityMarketDetail(slug).catch(() => null);
+      const headline = d ? foldIds(d.hook || d.question) : slug;
+      const eng = xEngineDeps({ log: liveLog });
+      for (const t of threads) {
+        const ch = await channelById("x", t.channelId).catch(() => null);
+        const text = `It's ${outcome.toUpperCase()}: "${headline}" Winners collect on ${ch ? `@${ch.slug}'s` : "this stream's"} page on Oddie`;
+        await eng.say("x", t.channelId, text, t.messageId)
+          .catch((e) => liveLog("x live result not delivered", { slug, channel: t.channelId, err: (e as Error).message }));
       }
     }).catch(() => {});
   }

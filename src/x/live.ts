@@ -36,7 +36,8 @@ import { ownerCookie, ownerKeyFromEnv, ownerToken } from "../live/owner.js";
 import { paced, patiently } from "../live/pace.js";
 import { creditInvite, sharedCookieDomain } from "../live/referrals.js";
 import { channelById, channelBySlug, liveStore, saveChannel } from "../store/live.js";
-import { botStateGet, botStateSet } from "../store/markets.js";
+import { botStateGet, botStateSet, xLiveChatSource } from "../store/markets.js";
+import { openFromChat, type ChatMarketDeps } from "../live/claims.js";
 import { splitForChat } from "../youtube/client.js";
 
 const API = "https://api.x.com/2";
@@ -287,15 +288,23 @@ async function withVoice<T>(voice: XVoice, f: (token: string) => Promise<T>): Pr
 
 /* ------------------------------------------------------------- engine -- */
 
+/** The market door's own parts (src/live/claims.ts), as server.ts builds them for every stream. */
+export type XMarkets = Omit<ChatMarketDeps, "sourceFor" | "say">;
+
 /**
  * The engine's hands on X. Every line goes out from @oddiefun into the
  * broadcast the streamer is live in, cut to X's 140 characters, a second
- * apart. No pins, no market, no link: X's live chat refuses any line with a
- * link in it (400 "message cannot contain urls", Lev's live on 16 Oct), and a
- * market is nothing without its link. So X Live runs votes, settled by the
- * streamer or off the screen (src/live/screenCalls.ts).
+ * apart. No pins and no link: X's live chat refuses any line with a link in
+ * it (400 "message cannot contain urls", Lev's live on 16 Oct).
+ *
+ * REAL MARKETS AGAIN (Lev, 2 Dec: "hem youtube hem x hem kick hem twitch te
+ * real money markets"). On 16 Oct a market went silent here because its line
+ * carried its link. With `markets` the door is back, link-free: the line names
+ * where the market lives (the channel's page on Oddie) instead of linking it,
+ * and only once the streamer has said !markets on (src/store/live.ts
+ * marketsOn), so a recorded show never gets one it did not ask for.
  */
-export function xEngineDeps(d: { log: Log }, api: XLiveApi = xLiveApi, voice: XVoice = botVoice): LiveDeps {
+export function xEngineDeps(d: { log: Log; markets?: XMarkets }, api: XLiveApi = xLiveApi, voice: XVoice = botVoice): LiveDeps {
   const say = async (_p: unknown, channelId: string, text: string, replyTo?: string): Promise<string | void> => {
     const broadcast = liveIn.get(channelId);
     if (!broadcast) return;   // off air: no chat to say it in
@@ -307,13 +316,21 @@ export function xEngineDeps(d: { log: Log }, api: XLiveApi = xLiveApi, voice: XV
     }
     return first ?? undefined;
   };
+  const markets = d.markets;
   return {
     store: liveStore,
     now: () => Date.now(),
     say,
     standingsUrl: async () => "",
     streamLive: async (_p, channelId) => (liveIn.has(channelId) ? true : ended.has(channelId) ? false : null),
-    votesOnly: true,
+    market: markets ? (msg, claim) => openFromChat(msg, claim, {
+      ...markets,
+      linkFree: true,
+      channelName: (m) => `@${m.channelSlug || m.channelId}`,
+      sourceFor: (m) => xLiveChatSource(m.channelSlug || m.channelId, m.messageId),
+      say: async (m, text) => { await say("x", m.channelId, text, m.messageId); },
+    }) : undefined,
+    votesOnly: !markets,
     log: d.log,
   };
 }
@@ -593,8 +610,8 @@ export function xLiveRouter(d: XLiveRouteDeps): { router: Router; callback(state
          invite link is the reason now (Lev, 3 Nov). */
       const key = ownerKeyFromEnv("x");
       if (key) res.append("Set-Cookie", ownerCookie(ownerToken(who.id, key), base.startsWith("https:"), undefined, "x", ownerDomain));
-      // Votes only, so no wallet to offer: the page says how to start one.
-      go(`${base}/live/x/${encodeURIComponent(who.username)}?added=1`);
+      // Real markets again (2 Dec): the page offers the wallet the channel's 2% goes to, as Kick's and Twitch's do.
+      go(`${base}/live/x/${encodeURIComponent(who.username)}?connected=1`);
     } catch (e) {
       d.log("x connect failed", { status: status(e) ?? null, err: (e as Error).message.slice(0, 200) });
       fail("failed");

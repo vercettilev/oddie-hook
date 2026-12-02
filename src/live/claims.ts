@@ -40,6 +40,12 @@ export interface ChatMarketDeps {
   sourceFor(msg: ChatMessage): string;
   /** Answer in this chat, as a reply to the message when it can. */
   say(msg: ChatMessage, text: string): Promise<void>;
+  /** A chat that refuses any line with a link (X live, 400 "message cannot
+   *  contain urls"): the market is named where it lives, the channel's page on
+   *  Oddie, instead of linked. */
+  linkFree?: boolean;
+  /** How the chat names its channel, when not by its slug (X: "@name"). */
+  channelName?(msg: ChatMessage): string;
   baseUrl: string;
   log(line: string, extra?: Record<string, unknown>): void;
 }
@@ -48,6 +54,10 @@ export const MARKET_COPY = {
   opened: (headline: string, url: string, channel: string) =>
     `Market open: "${headline}" Take YES or NO: ${url} (${channel} earns 2% of the pool)`,
   existing: (question: string, url: string) => `That one already has a market: "${question}" ${url}`,
+  /** Where a chat takes no link (ChatMarketDeps.linkFree): the market by where it lives. */
+  openedHere: (headline: string, channel: string) =>
+    `Market open: "${headline}" Take YES or NO on ${channel}'s page on Oddie (${channel} earns 2% of the pool)`,
+  existingHere: (question: string, channel: string) => `That one already has a market: "${question}" It's on ${channel}'s page on Oddie.`,
   unmarketable: "I open markets on claims with a clear yes or no and a date. Try !oddie with one of those.",
   cap: (n: number) => `That's ${n} markets from you today. More tomorrow.`,
   later: "Try !oddie again in a minute and I'll open it.",
@@ -58,13 +68,13 @@ export async function openFromChat(msg: ChatMessage, claimText: string, deps: Ch
   const author = `${msg.platform}:${msg.senderId}`;
   if (!(await deps.claim(key, author).catch(() => false))) return "already-handled";
   const base = deps.baseUrl.replace(/\/+$/, "");
-  const channel = msg.channelSlug || "this channel";
+  const channel = deps.channelName?.(msg) || msg.channelSlug || "this channel";
   const sourceUrl = deps.sourceFor(msg);
   const text = claimText.slice(0, 4000);
   try {
     const already = await deps.existingMarket(sourceUrl).catch(() => null);
     if (already) {
-      await deps.say(msg, MARKET_COPY.existing(already.question, `${base}/m/${already.slug}`));
+      await deps.say(msg, deps.linkFree ? MARKET_COPY.existingHere(already.question, channel) : MARKET_COPY.existing(already.question, `${base}/m/${already.slug}`));
       await deps.settle(key, "replied", { slug: already.slug, reason: "existing" });
       return "existing";
     }
@@ -103,14 +113,15 @@ export async function openFromChat(msg: ChatMessage, claimText: string, deps: Ch
        "opened" is what the daily cap counts and what this channel's list of
        its own markets reads, and the 2% stays with whoever really opened it. */
     if (minted.existed) {
-      await deps.say(msg, MARKET_COPY.existing(minted.question || ex.question, `${base}/m/${minted.slug}`));
+      await deps.say(msg, deps.linkFree ? MARKET_COPY.existingHere(minted.question || ex.question, channel) : MARKET_COPY.existing(minted.question || ex.question, `${base}/m/${minted.slug}`));
       await deps.settle(key, "replied", { slug: minted.slug, reason: "existing", claimText: text });
       return "existing";
     }
     const url = `${base}/m/${minted.slug}`;
     // The market's own words: a price claim already decided at the open is read
     // at its close and opens under a new question and headline.
-    await deps.say(msg, MARKET_COPY.opened((minted.hook === undefined ? ex.hook : minted.hook) || minted.question || ex.question, url, channel));
+    const headline = (minted.hook === undefined ? ex.hook : minted.hook) || minted.question || ex.question;
+    await deps.say(msg, deps.linkFree ? MARKET_COPY.openedHere(headline, channel) : MARKET_COPY.opened(headline, url, channel));
     // "opened" is what the daily cap counts.
     await deps.settle(key, "replied", { slug: minted.slug, reason: "opened", claimText: text });
     deps.log("market opened from chat", { platform: msg.platform, channel: msg.channelId, slug: minted.slug });
