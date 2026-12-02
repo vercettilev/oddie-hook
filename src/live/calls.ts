@@ -81,7 +81,7 @@
  */
 
 import { binancePrices, cashtagIn, holdAtOpen, isOnchainAsset, lagOf, parsePriceCall, planFor, readPriceCall, readsOnTheWay, settlesText, shortMints, timeLabel, touchAtOpen, whenText, withCoin, withMint, PRICE_SETTLE_LAG_MS, SHAPE_MINT, type PriceCall, type PricePlan, type PriceSource } from "./priceCall.js";
-import { liveTokens, refusalLine, shownCall, LONG_TAIL_COPY, NO_PRICES, type Found, type TokenDesk, type TokenPin } from "./longTail.js";
+import { liveTokens, readsAsMarketCap, refusalLine, shownCall, LONG_TAIL_COPY, NO_PRICES, type Found, type TokenDesk, type TokenPin } from "./longTail.js";
 import { parseViewerCall, viewerDeadline, viewerMet, viewerWhenText, viewersShort, viewersText, type ViewerCall } from "./viewerCall.js";
 import { faceitConfigured, type GameSource } from "../games/faceit.js";
 import type { FrameSource } from "../games/frames.js";
@@ -1399,8 +1399,14 @@ export async function handleChat(msg: ChatMessage, deps: LiveDeps): Promise<stri
     const tag = cashtagIn(cmd.question);
     if (tag && parsePriceCall(withMint(cmd.question, tag, SHAPE_MINT))) {
       const found = await tokens.find(tag).catch((): Found => ({ ok: false, why: "unread", asked: tag }));
-      if (found.ok) { pin = found.pin; cmd = { ...cmd, question: withMint(cmd.question, tag, found.pin.mint) }; }
-      else {
+      const named = found.ok ? withMint(cmd.question, tag, found.pin.mint) : null;
+      const shaped = named ? parsePriceCall(named) : null;
+      if (found.ok && shaped && readsAsMarketCap(cmd.question, shaped, found.pin.priceUsd)) {
+        // "hit 300m" on a $0.0045 token is a market cap: left to the mods, never a price NO.
+        byMods = LONG_TAIL_COPY.marketCap(found.pin, true);
+        deps.log("live token left to the mods", { platform: msg.platform, channel: msg.channelId, asked: tag, why: "market-cap" });
+      } else if (found.ok && named) { pin = found.pin; cmd = { ...cmd, question: named }; }
+      else if (!found.ok) {
         byMods = LONG_TAIL_COPY.byMods(found);
         deps.log("live token left to the mods", { platform: msg.platform, channel: msg.channelId, asked: tag, why: found.why });
       }
@@ -1411,6 +1417,11 @@ export async function handleChat(msg: ChatMessage, deps: LiveDeps): Promise<stri
       if (!found.ok) {
         await sayQuiet(deps, msg, refusalLine(found), msg.messageId);
         deps.log("live token not called", { platform: msg.platform, channel: msg.channelId, asked: typed.asset, why: found.why });
+        return "token-refused";
+      }
+      if (readsAsMarketCap(cmd.question, typed, found.pin.priceUsd)) {
+        await sayQuiet(deps, msg, LONG_TAIL_COPY.marketCap(found.pin, false), msg.messageId);
+        deps.log("live token not called", { platform: msg.platform, channel: msg.channelId, asked: typed.asset, why: "market-cap" });
         return "token-refused";
       }
       pin = found.pin;

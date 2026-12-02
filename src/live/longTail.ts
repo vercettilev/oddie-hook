@@ -129,6 +129,9 @@ export const LONG_TAIL_COPY = {
     `${tokenName(pin)} trades too thin to settle fairly: ${usd(pin.volumeH24)} in 24h, ${usd(pin.reserveUsd)} in its pool. One wallet could move it.`,
   unread: "Token prices can't be read right now. Try again in a minute.",
   checkHow: "Type !check and a token, like !check $POPCAT or its address.",
+  /** A level that reads as a market cap: where the token's price really is. `opens`: the call still opens, the mods' to settle. */
+  marketCap: (pin: TokenPin, opens: boolean) =>
+    `That reads like a market cap, and ${tokenName(pin)} trades at ${pin.priceUsd === null ? "a few cents or less" : `$${priceText(pin.priceUsd)}`}${opens ? ", so a mod settles this one" : ""}. Ask with a price and oddie settles it.`,
   /** In the opening line of a cashtag question oddie will not settle: why the mods do. */
   byMods: (f: Exclude<Found, { ok: true }>) =>
     f.why === "none" ? `${f.asked} isn't on a Solana pool oddie can read, so a mod settles this one.`
@@ -136,6 +139,30 @@ export const LONG_TAIL_COPY = {
         : f.why === "thin" ? `${tokenName(f.pin)} trades too thin to settle fairly, so a mod settles this one.`
           : "Token prices can't be read right now, so a mod settles this one.",
 };
+
+/* A MARKET CAP IS NO PRICE. A memecoin chat counts in market cap: "will $PENGU hit
+   300m today?" means a $300M market cap, and read as a price it is $300M a token,
+   a call that can only ever be NO. So a token call that says market cap, or names
+   a level PRICE_SPAN times past the token's price either way (no memecoin goes
+   50x inside one call), is not read as a price: it stays the mods', and the room
+   hears why. Not "cap" alone: "no cap" is chat for "honestly". */
+const CAP_WORDS = /\b(?:mc|mcap|m\.cap|market ?caps?|marketcaps?|fdv)\b/i;
+const PRICE_SPAN = 50;
+
+/** The price levels a call names. */
+export function levelsOf(pc: PriceCall): number[] {
+  if (pc.kind === "touch" || pc.kind === "hold") return [pc.level];
+  if (pc.kind === "at") return [pc.test.level];
+  if (pc.kind === "candle" && (pc.test.kind === "above" || pc.test.kind === "below")) return [pc.test.level];
+  return [];
+}
+
+/** Whether a token call's number reads as a market cap rather than its price. */
+export function readsAsMarketCap(question: string, pc: PriceCall, priceUsd: number | null): boolean {
+  if (CAP_WORDS.test(question)) return true;
+  if (priceUsd === null || !(priceUsd > 0)) return false;
+  return levelsOf(pc).some((l) => l / priceUsd > PRICE_SPAN || l / priceUsd < 1 / PRICE_SPAN);
+}
 
 /** Why a token call did not open, for the room. */
 export function refusalLine(f: Exclude<Found, { ok: true }>): string {

@@ -311,6 +311,21 @@ reset();
 await handleChat(msg("!call will $THIN close the next 5m candle green?", "mike", true), deps);
 ok(said[0].includes("$THIN trades too thin to settle fairly, so a mod settles this one."), `thin: ${said[0]}`);
 
+// A market cap is no price: "hit 50m" on a $0.0285 token would be a NO that can never be anything else.
+reset();
+eq(await handleChat(msg("!call will $POPCAT hit 50m today?", "mike", true), deps), "opened", "a market-cap call still opens");
+ok(said[0].includes("That reads like a market cap, and $POPCAT trades at $0.0285, so a mod settles this one."), `...for the mods, saying where the price is: ${said[0]}`);
+eq((await liveStore.current("kick", "4242"))?.question, "will $POPCAT hit 50m today?", "...with no address written in, so nothing reads it as a price");
+reset();
+await handleChat(msg("!call will $POPCAT go above 0.03 mcap this hour?", "mike", true), deps);
+ok(said[0].includes("That reads like a market cap"), `"mcap" says it outright: ${said[0]}`);
+reset();
+await handleChat(msg("!call will $POPCAT go above 0.03 this hour no cap?", "mike", true), deps);
+ok(said[0].includes("$POPCAT is 7GCi…W2hr on Solana"), `"no cap" is no market cap: ${said[0]}`);
+reset();
+eq(await handleChat(msg(`!call will ${POPCAT} hit 50m today?`, "mike", true), deps), "token-refused", "an address with a market-cap level does not open");
+eq(last(), "That reads like a market cap, and $POPCAT trades at $0.0285. Ask with a price and oddie settles it.", "...and says where the price is");
+
 // An address typed in the question is that token; one nothing trades does not open.
 reset();
 eq(await handleChat(msg(`!call will ${POPCAT} be above 0.03 in 10 minutes?`, "mike", true), deps), "opened", "an address opens as its token");
