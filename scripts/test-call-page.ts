@@ -129,7 +129,7 @@ try {
   const body = await page.text();
   check("a settled call's page is the channel's page with the call's tags in its head",
     page.status === 200 && /text\/html/.test(page.headers.get("content-type") ?? "") && body.endsWith("<body>page</body>")
-    && body.includes(`<meta property="og:image" content="https://app.oddie.fun/api/live/kick/streamer/card/${wonId}.png?v=3">`)
+    && body.includes(`<meta property="og:image" content="https://app.oddie.fun/api/live/kick/streamer/card/${wonId}.png?v=4">`)
     && body.includes(`<meta property="og:url" content="https://app.oddie.fun/live/kick/streamer/call/${wonId}">`)
     && body.includes("<title>YES: will I win this game? · oddie</title>") && body.includes("Chat voted no. Settled on Bee's Kick stream."), body.slice(0, 300));
   check("...and is asked for again every time, like the channel's own", page.headers.get("cache-control") === "no-cache");
@@ -150,12 +150,12 @@ try {
   const post = data.shown ? new URL(data.shown.post) : null;
   check("the page's data hands it the call it was opened for: its card and its post",
     data.shown?.id === wonId && data.shown.question === "will I win this game?" && data.shown.outcome === "yes"
-    && data.shown.card === `/api/live/kick/streamer/card/${wonId}.png?v=3`
+    && data.shown.card === `/api/live/kick/streamer/card/${wonId}.png?v=4`
     && post?.searchParams.get("url") === `https://app.oddie.fun/live/kick/streamer/call/${wonId}`
     && post?.searchParams.get("text") === 'Chat voted no on "will I win this game?"\n\nIt was yes.\n\nOn Bee\'s Kick stream.', JSON.stringify(data.shown));
   check("every settled call in the list names its own page and its number",
     data.recent.length === 2 && data.recent[0].id === plainId && data.recent[0].page === `/live/kick/streamer/call/${plainId}`
-    && data.recent[1].id === wonId && data.recent[1].card === `/api/live/kick/streamer/card/${wonId}.png?v=3`, JSON.stringify(data.recent));
+    && data.recent[1].id === wonId && data.recent[1].card === `/api/live/kick/streamer/card/${wonId}.png?v=4`, JSON.stringify(data.recent));
   check("the channel's own page is handed no call", (await (await get("/api/live/kick/streamer")).json() as Api).shown === null);
   type Own = { current: { question: string; oddie: { pick: string; why: string } | null } | null; recent: Array<{ id: string; oddie: { pick: string; why: string } | null }> };
   const own = await (await get("/api/live/kick/other")).json() as Own;

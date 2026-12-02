@@ -10,6 +10,8 @@ import { chooseToken, checkAsset, pricePool, tokenDesk, cardLine, onchainPrices,
 import { NotServed, type OCandle, type OnchainApi, type Pool, type TokenMeta, type TokenSafety, type Timeframe } from "../src/price/coingecko.js";
 import { handleChat, lockDue, _forgetWaits, _resetLive, type ChatMessage, type LiveDeps } from "../src/live/calls.js";
 import { liveStore, _resetLiveStore } from "../src/store/live.js";
+import { callPageHtml, callPost } from "../src/live/callPage.js";
+import { renderCalledItCard } from "../src/card/renderCalledItCard.js";
 
 let checks = 0;
 const ok = (cond: unknown, what: string) => { assert.ok(cond, what); checks++; };
@@ -344,5 +346,14 @@ now += 10_000;
 eq(await handleChat(msg("!check popcat", "bob"), deps), "check", "...and the next one after a few seconds");
 now += 11_000;
 eq(await handleChat(msg("!check thin", "anna"), deps), "check-quiet", "one person gets a card a minute");
+
+// Pages and cards read a token's address by its ends too, and keep its case when the question is shouted.
+const tokenQ = `will $PENGU (2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv) close the next 5m candle green?`;
+const html = callPageHtml("<html><head><title>oddie</title></head></html>", { question: tokenQ, outcome: "no", yes: 1, no: 0 }, "twitch",
+  { slug: "levvercetti", name: "levvercetti" }, "https://app.oddie.fun/live/twitch/levvercetti/call/63", "https://app.oddie.fun/card.png");
+ok(html.includes("NO: will $PENGU (2zMM…uauv) close the next 5m candle green?") && !html.includes("2zMMhcVQ"), "a call's page names the token by its address's ends");
+ok(callPost({ question: tokenQ, outcome: "no", yes: 1, no: 0 }, "twitch", { slug: "levvercetti", name: "levvercetti" }).includes("(2zMM…uauv)"), "...and so does the post it writes");
+const svg = renderCalledItCard({ question: tokenQ, outcome: "no", channel: "levvercetti", where: "Twitch", calledIt: [], frameJpeg: null, chatVoted: null, how: "$PENGU 5m candle opened 0.00446013, closed 0.00445984 on CoinGecko." });
+ok(svg.includes("2zMM…uauv") && svg.includes("$PENGU") && !svg.includes("2ZMM"), "the card shouts the question and keeps the address's own case");
 
 console.log(`test-long-tail: ${checks} checks passed`);

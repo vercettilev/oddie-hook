@@ -15,6 +15,7 @@
  * with an @ in front would tag whoever holds that handle on X.
  */
 import { chatVoted, type Platform, type Side } from "./calls.js";
+import { shortMints } from "./priceCall.js";
 
 export interface SharedCall { question: string; outcome: Side; yes: number; no: number }
 export interface SharedChannel { slug: string; name: string | null }
@@ -23,7 +24,8 @@ const WHERE: Record<Platform, string> = { kick: "Kick", twitch: "Twitch", youtub
 /** The longest question a post quotes: the rest of it and the link still fit X's 280. */
 const POST_QUESTION_MAX = 150;
 
-const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
+/** A question on one line, a token's address in it cut to its ends as chat reads it (src/live/longTail.ts). */
+const oneLine = (s: string): string => shortMints(s.replace(/\s+/g, " ").trim());
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const esc = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 

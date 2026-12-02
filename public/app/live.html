@@ -321,6 +321,8 @@ h2{font-family:var(--display);font-weight:400;font-size:16px;letter-spacing:.04e
 .shown{margin:0 0 30px}
 .shown img{display:block;width:100%;height:auto;border-radius:8px;border:1px solid var(--fg-3);background:#000;margin:0 0 12px}
 .shown .share{margin:0;padding:13px 16px}
+.shown__src{margin:0 0 12px;font-size:13px;color:var(--fg-2)}
+.shown__src a{color:inherit;text-decoration:underline}
 @media (hover:hover){.res__card:hover{text-decoration:underline}}
 .res__f{margin:8px 0 2px}
 .res__f img{display:block;width:100%;max-width:520px;height:auto;border-radius:8px;border:1px solid var(--fg-3);background:#000}
@@ -1003,7 +1005,10 @@ button,.btn,[role="button"]{-webkit-user-select:none;user-select:none;-webkit-to
     if (sh) {
       var shAlt = sh.question + " " + String(sh.outcome).toUpperCase();
       html += '<section class="shown"><a href="' + esc(sh.card) + '" target="_blank" rel="noopener"><img src="' + esc(sh.card) + '" alt="' + esc(shAlt)
-        + '" width="1200" height="675"></a><a class="share" href="' + esc(sh.post) + '" target="_blank" rel="noopener">Post on X</a></section>';
+        + '" width="1200" height="675"></a>'
+        // A token's result was read off CoinGecko's data: credited next to it (src/live/longTail.ts).
+        + (sh.source === "coingecko" ? '<p class="shown__src">Price data by <a href="https://www.coingecko.com/en/api?utm_source=oddie&amp;utm_medium=referral" target="_blank" rel="noopener">CoinGecko</a></p>' : "")
+        + '<a class="share" href="' + esc(sh.post) + '" target="_blank" rel="noopener">Post on X</a></section>';
     }
     var c = j.current;
     if (c) {

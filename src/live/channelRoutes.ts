@@ -12,6 +12,7 @@ import express, { type Request, type Response, type Router } from "express";
 import { consumeChallenge, issueChallenge, verifyWalletSignature, WALLET_ADDRESS } from "../auth/wallet.js";
 import { chatVoted, seasonEnd, seasonStart, weekStart, yesPct, type Platform, type Side } from "./calls.js";
 import { callPageHtml, callPath, callPost, cardPath, postIntentUrl } from "./callPage.js";
+import { shortMints } from "./priceCall.js";
 import { cookieValue, ownerCookieName, ownerKeyFromEnv, verifyOwnerToken } from "./owner.js";
 import type { ChannelMarket } from "../store/markets.js";
 import { callFrame, channelBySlug, channelStandings, liveStore, recentCalls, settledCall, streaksFor, type StandingRow } from "../store/live.js";
@@ -90,8 +91,9 @@ const DEV_ON_AIR = new Map<string, string>(process.env.DATABASE_URL ? []
 /** A card is kept forever wherever it is fetched (immutable), so a new design
  *  needs a new address: bump this and every link asks for the new picture.
  *  2: how chat voted, when it voted against the result (24 Nov).
- *  3: nobody right is left unsaid; a price or a count says how it was read (29 Nov). */
-const CARD_VERSION = 3;
+ *  3: nobody right is left unsaid; a price or a count says how it was read (29 Nov).
+ *  4: a token's address in the question is cut to its ends (2 Dec, src/live/longTail.ts). */
+const CARD_VERSION = 4;
 const CALL_ID = /^\d{1,18}$/;
 /** Where a channel streams, as its card says it. */
 const CARD_WHERE: Record<Platform, string> = { kick: "Kick", twitch: "Twitch", youtube: "YouTube Live", x: "X Live" };
@@ -150,7 +152,8 @@ export function addChannelRoutes(r: Router, platform: Platform, d: ChannelPageDe
   /* A SETTLED CALL NEVER CHANGES, so what its page says is read once per
      server: that page is polled like the channel's own. Its picture is not
      kept here, only in the card drawn from it. */
-  type Shown = { id: string; question: string; outcome: Side; yes: number; no: number };
+  /** `source`: whose numbers settled it, when a page owes them a credit (a token's price, src/live/longTail.ts). */
+  type Shown = { id: string; question: string; outcome: Side; yes: number; no: number; source: "coingecko" | null };
   const shownCalls = new Map<string, Shown>();
   const shownCall = async (channelId: string, id: string): Promise<Shown | null> => {
     if (!CALL_ID.test(id)) return null;
@@ -159,7 +162,9 @@ export function addChannelRoutes(r: Router, platform: Platform, d: ChannelPageDe
     if (hit) return hit;
     const c = await settledCall(platform, channelId, id).catch(() => null);
     if (!c) return null;
-    const row: Shown = { id, question: c.question, outcome: c.outcome, yes: c.yes, no: c.no };
+    // A token's address in the question reads by its ends, as in chat; a result read off CoinGecko credits it.
+    const row: Shown = { id, question: shortMints(c.question), outcome: c.outcome, yes: c.yes, no: c.no,
+      source: /\bon CoinGecko\b/.test(c.said ?? "") ? "coingecko" : null };
     if (shownCalls.size >= 64) shownCalls.delete(shownCalls.keys().next().value as string);
     shownCalls.set(key, row);
     return row;
@@ -274,7 +279,7 @@ export function addChannelRoutes(r: Router, platform: Platform, d: ChannelPageDe
       stream: live ? { live: true, player: devPlayer(ch.slug) ?? d.player?.(ch.channelId) ?? PLAYER[platform](ch), watch: d.watchUrl?.(ch.channelId) ?? CHANNEL_URL[platform](ch.slug) } : null,
       markets: markets.map((m) => ({ slug: m.slug, question: m.question, hook: m.hook, closesAt: m.closesAt, outcome: m.outcome })),
       current: current && tally ? {
-        question: current.question, closesAt: new Date(current.closesAt).toISOString(), timed: current.timed,
+        question: shortMints(current.question), closesAt: new Date(current.closesAt).toISOString(), timed: current.timed,
         locked: current.timed && Date.now() >= current.closesAt, yes: tally.yes, no: tally.no, yesPct: yesPct(tally),
         // Oddie's own call on it, made as it opened (src/live/calls.ts oddieCalled); null when it made none.
         oddie: current.oddie ?? null,
@@ -282,15 +287,15 @@ export function addChannelRoutes(r: Router, platform: Platform, d: ChannelPageDe
       // Locked, answers in, the result still to come: a new call took the room.
       waiting: unsettled.filter((c) => c.lockedAt !== null).map((c) => {
         const t = tallyOf(c.id);
-        return { question: c.question, yes: t.yes, no: t.no, yesPct: yesPct(t), oddie: c.oddie ?? null };
+        return { question: shortMints(c.question), yes: t.yes, no: t.no, yesPct: yesPct(t), oddie: c.oddie ?? null };
       }),
       shown: shown ? {
-        id: shown.id, question: shown.question, outcome: shown.outcome,
+        id: shown.id, question: shown.question, outcome: shown.outcome, source: shown.source,
         card: cardPath(platform, ch.slug, shown.id, CARD_VERSION),
         post: postIntentUrl(callPost(shown, platform, ch), appBase + callPath(platform, ch.slug, shown.id)),
       } : null,
       recent: recent.filter((c) => c.settledAt !== null).map((c) => ({
-        id: c.id, question: c.question, outcome: c.outcome, yes: c.yes, no: c.no, points: c.points,
+        id: c.id, question: shortMints(c.question), outcome: c.outcome, yes: c.yes, no: c.no, points: c.points,
         settledAt: c.settledAt ? new Date(c.settledAt).toISOString() : null,
         oddie: c.oddie,
         // The picture oddie settled it on, when the screen did (src/live/screenCalls.ts).

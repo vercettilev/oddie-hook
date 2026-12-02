@@ -10,6 +10,7 @@
  * two colours are the story before a word is read.
  */
 import { logoMark } from "./logoMark.js";
+import { shortMints } from "../live/priceCall.js";
 
 export interface CalledItCard {
   question: string;
@@ -83,7 +84,11 @@ export function renderCalledItCard(c: CalledItCard): string {
   /* THE MIDDLE OF THE PICTURE STAYS CLEAR. A game puts its result in the
      middle of the screen, and that result is the card's evidence, so the
      words sit on a dark band across the bottom instead of over it. */
-  const q = wrapLines(plain(c.question).toUpperCase(), 40, 2);
+  // A token's address is cut to its ends, and keeps its own case when the question is shouted: its case is its identity.
+  const asked = plain(shortMints(c.question));
+  let shouted = asked.toUpperCase();
+  for (const ends of asked.match(/[1-9A-HJ-NP-Za-km-z]{4}…[1-9A-HJ-NP-Za-km-z]{4}/g) ?? []) shouted = shouted.replace(ends.toUpperCase(), ends);
+  const q = wrapLines(shouted, 40, 2);
   const lineH = 58;
   const qLast = 500;
   const qFirst = qLast - (q.length - 1) * lineH;
