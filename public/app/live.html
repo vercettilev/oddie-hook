@@ -565,6 +565,7 @@ button,.btn,[role="button"]{-webkit-user-select:none;user-select:none;-webkit-to
          has nowhere to go there; the result can come off the screen. */
       + '<section class="yt" id="xlive" aria-labelledby="xl-t"><h2 class="yt__t" id="xl-t">On X Live</h2>'
       + '<p class="yt__p">Connect X, go live, and open a vote with <code>!call will I win this round?</code> Your chat answers. When the result shows on your stream, oddie settles it.</p>'
+      + '<p class="yt__p">Type <code>!markets on</code> in your live chat and anybody can open a real market with <code>!oddie</code>. Your channel earns 2% of each pool.</p>'
       + '<div class="adds"><a class="add add--x" href="/live/x/connect">Add oddie to X Live</a></div>'
       + (qx === "declined" ? '<p class="note">No problem. <a href="/live/x/connect">Connect X</a> whenever you are ready.</p>' : "")
       + (qx === "is-voice" ? '<p class="note">You are signed in to X as @oddiefun. Switch to your own account, then <a href="/live/x/connect">connect X</a>.</p>' : "")
@@ -1109,7 +1110,8 @@ button,.btn,[role="button"]{-webkit-user-select:none;user-select:none;-webkit-to
     }
     // For a streamer whose week ran out, or who is on another browser. Not
     // while their own card is up: that card already says it.
-    if (!j.owner && !ownEl.firstChild && P !== "youtube" && P !== "x") {
+    // X pays its 2% again (2 Dec); YouTube waits for an owner sign-in.
+    if (!j.owner && !ownEl.firstChild && P !== "youtube") {
       html += '<p class="mine">Your channel? <a href="/live/' + P + '/connect">Sign in with ' + PN + '</a> to collect 2% of every market opened here.</p>';
     }
     // Repainted only when something changed, so a link somebody is on keeps its focus.

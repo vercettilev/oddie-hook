@@ -40,9 +40,9 @@ console.log("the landing leads with livestreams and names every door (7 Oct)");
     // Once, in the hero: the closing ask that repeated them went (Lev, 2 Oct).
     check(`${door} is a door in the hero, straight to its sign-in`, n === 1, `${n} found`);
   }
-  check("X Live's door offers votes, and no line puts a market in X's live chat",
-    landing.includes("<b>Add to X Live</b><small>Votes in your live chat</small>")
-    && !/X Live opens a market|Markets and votes in your live chat|X live chat", mark/.test(landing));
+  check("X Live's door offers markets and votes, as Kick's and Twitch's do (2 Dec), and no line puts a link in X's live chat",
+    landing.includes("<b>Add to X Live</b><small>Markets and votes in your live chat</small>")
+    && !/X Live opens a market|X live chat", mark/.test(landing));
   check("...and posts on X and Telegram are one quiet line under them",
     landing.includes("<span>X posts</span>") &&
     /<p class="also">Also on[\s\S]{0,200}href="https:\/\/x\.com\/intent\/post\?text=%40oddiefun%20"[\s\S]{0,300}href="https:\/\/t\.me\/oddiefunbot"/.test(landing));
@@ -468,10 +468,11 @@ console.log("\nthe secondary pages say less (the hypercasual cut, round two)");
     !live.includes('<p class="lede">Anyone in your chat turns a claim') && live.includes("<li><span><b>Add oddie to your Kick or Twitch channel.</b></span></li>"));
   check("...with one door per platform", live.includes('href="/live/kick/connect">Add oddie to Kick</a>')
     && live.includes('href="/live/twitch/connect">Add oddie to Twitch</a>'));
-  check("X Live has its own votes section on /live, like YouTube, with no market and no 2%",
+  check("X Live has its own section on /live: votes, and real markets with the channel's 2% once the streamer says !markets on (2 Dec)",
     live.includes('<h2 class="yt__t" id="xl-t">On X Live</h2>')
     && live.includes("<code>!call will I win this round?</code> Your chat answers. When the result shows on your stream, oddie settles it.</p>")
-    && live.includes('href="/live/x/connect">Add oddie to X Live</a>') && live.includes('P !== "youtube" && P !== "x"'));
+    && live.includes("Type <code>!markets on</code> in your live chat and anybody can open a real market with <code>!oddie</code>. Your channel earns 2% of each pool.")
+    && live.includes('href="/live/x/connect">Add oddie to X Live</a>') && live.includes('!j.owner && !ownEl.firstChild && P !== "youtube")'));
 }
 
 console.log("\nhow it works plays a call on every door (Lev, 3 Nov, after CRSH)");
