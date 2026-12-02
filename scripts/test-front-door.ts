@@ -494,6 +494,17 @@ console.log("\nhow it works plays a call on every door (Lev, 3 Nov, after CRSH)"
     clips.every((k) => script.includes(`clip: "${k}", won: 7000`))
     && clips.every((k) => size(`${k}.webp`) > 0 && size(`${k}-won.webp`) > 0 && size(`${k}.mp4`) > 0 && size(`${k}.mp4`) < 4_000_000),
     clips.map((k) => `${k}.mp4 ${size(`${k}.mp4`)}`).join(", "));
+  /* ON A PHONE TOO (2 Dec, "telefondan girince videolar oynamıyor"): a phone
+     gets a lighter cut, the story waits for a clip that is slow to start, and
+     one the browser will not start on its own gets a play button. */
+  check("...with a lighter cut for phones",
+    clips.every((k) => size(`${k}-m.mp4`) > 0 && size(`${k}-m.mp4`) < 2_200_000)
+    && script.includes('matchMedia("(max-width: 760px)")') && script.includes('(small ? "-m" : "")'),
+    clips.map((k) => `${k}-m.mp4 ${size(`${k}-m.mp4`)}`).join(", "));
+  check("...that waits for a slow clip and offers a tap where autoplay is refused",
+    script.includes("START_MS = 4500") && script.includes("timers.push(setTimeout(wall, START_MS));")
+    && script.includes('<button class="sc__play" type="button" aria-label="Play the clip">')
+    && script.includes('addEventListener("click", function () { tapped = true; show(cur); });'));
   check("...that plays muted and inline, and none at all with reduced motion",
     script.includes('v.muted = true; v.playsInline = true;') && script.includes('v.setAttribute("muted", ""); v.setAttribute("playsinline", "");')
     && script.indexOf("if (reduced) { show(0, true); return; }") > 0);

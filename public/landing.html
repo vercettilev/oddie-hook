@@ -1046,6 +1046,13 @@
   .tale__stage{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:14px;align-items:stretch}
   @media (max-width:760px){.tale__stage{grid-template-columns:minmax(0,1fr)}}
   .tale__chat{rotate:.6deg;display:flex;flex-direction:column;min-width:0}
+  /* A clip the browser will not start on its own (iPhone in Low Power Mode,
+     data saver, a line too slow to start it) gets a play button over its
+     still: one tap plays the story again, over the clip. */
+  .tale__scene{position:relative}
+  .sc__play{position:absolute;left:50%;top:50%;z-index:2;translate:-50% -50%;display:grid;place-items:center;width:64px;height:64px;
+    padding:0 0 0 4px;border:0;border-radius:50%;background:var(--yellow);color:var(--ink);cursor:pointer;box-shadow:4px 5px 0 var(--pink)}
+  .sc__play:focus-visible{outline:3px solid var(--yellow);outline-offset:4px}
   .tale__cap{margin:16px 0 0;font-family:var(--mono);font-size:12px;letter-spacing:.12em;text-transform:uppercase;
     color:rgba(251,252,244,.66)}
   .tale__cap b{color:var(--yellow);font-weight:700}
@@ -1629,14 +1636,18 @@ html{-webkit-tap-highlight-color:transparent}
        the story. */
     var V = "?v=2";
     var lite = !!(navigator.connection && navigator.connection.saveData);
-    var vids = {};
+    // A phone gets <clip>-m.mp4: 960x540 with its peaks capped at 1.4 Mb/s, so
+    // it starts sooner on a mobile line and stalls less (2 Dec: "telefondan
+    // girince videolar oynamıyor").
+    var small = !!(window.matchMedia && matchMedia("(max-width: 760px)").matches);
+    var vids = {}, tapped = false;
     function still(k, won) { return "/tale/" + k + (won ? "-won" : "") + ".webp" + V; }
     function clip(k) {
       if (!vids[k]) {
         var v = vids[k] = document.createElement("video");
         v.className = "sc__v"; v.muted = true; v.playsInline = true; v.preload = "auto";
         v.setAttribute("muted", ""); v.setAttribute("playsinline", "");
-        v.poster = still(k); v.src = "/tale/" + k + ".mp4" + V;
+        v.poster = still(k); v.src = "/tale/" + k + (small ? "-m" : "") + ".mp4" + V;
       }
       return vids[k];
     }
@@ -1677,7 +1688,7 @@ html{-webkit-tap-highlight-color:transparent}
         [5200, "k0", "@Oddie", "", "@sammy @raytm yes · @lu no → 67% yes"],
         [8200, "k0", "@Oddie", "", "Result: YES on \"Does he make it out alive?\" Called it: @sammy @raytm."]] },
     ];
-    var STORY_MS = 11500;
+    var STORY_MS = 11500, START_MS = 4500;
 
     function msg(app, l) {
       if (app === "xl") return '<p class="msg xl"><b class="' + l[1] + '">' + esc(l[2]) + "</b><span>" + esc(l[3]) + "</span><em>" + esc(l[4]) + "</em></p>";
@@ -1702,14 +1713,16 @@ html{-webkit-tap-highlight-color:transparent}
         return;
       }
       feed.innerHTML = "";
-      var sc = sceneEl.firstChild, img = sc.firstChild, v = lite ? null : clip(st.clip);
+      var sc = sceneEl.firstChild, img = sc.firstChild, v = lite && !tapped ? null : clip(st.clip);
       var said = 0, won = false, mode = "";
       // THE STORY RUNS ON ITS CLIP'S OWN CLOCK (2 Dec, after the first cold
       // load on oddie.fun put the picture a second behind the chat): every
       // line lands at its moment in the picture, and a clip that stalls holds
-      // the chat with it. A clip that has not started within 2 s, or may not
-      // play at all, is dropped for this story: the wall clock runs it over
-      // the first frame, and the frame of the result comes in at st.won.
+      // the chat with it. The story waits up to START_MS for its clip (a phone
+      // on a mobile line can take a few seconds); one the browser refuses to
+      // start, or that is not playing by then, is dropped for this story: the
+      // wall clock runs it over the first frame, the frame of the result comes
+      // in at st.won, and a play button offers the clip.
       function step(ms) {
         while (said < st.lines.length && st.lines[said][0] <= ms) feed.insertAdjacentHTML("beforeend", msg(st.app, st.lines[said++]));
         if (!won && ms >= st.won) {
@@ -1722,6 +1735,10 @@ html{-webkit-tap-highlight-color:transparent}
         if (me !== run || mode) return;
         mode = "wall";
         if (v) { v.pause(); if (v.parentNode) v.parentNode.removeChild(v); }
+        sceneEl.insertAdjacentHTML("beforeend", '<button class="sc__play" type="button" aria-label="Play the clip">'
+          + '<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5 21 12 6 20.5z" fill="currentColor"/></svg></button>');
+        // The tap is the user's: play() inside it is allowed where autoplay is not.
+        sceneEl.lastChild.addEventListener("click", function () { tapped = true; show(cur); });
         var t0 = Date.now();
         tick = setInterval(function () { step(Date.now() - t0); }, 100);
       }
@@ -1736,7 +1753,7 @@ html{-webkit-tap-highlight-color:transparent}
       try { cl.currentTime = 0; } catch (e) { /* not loaded yet: it starts at 0 anyway */ }
       var p = cl.play();
       if (p && p.catch) p.catch(wall);
-      timers.push(setTimeout(wall, 2000));
+      timers.push(setTimeout(wall, START_MS));
       clip(STORIES[(i + 1) % STORIES.length].clip);
     }
 
