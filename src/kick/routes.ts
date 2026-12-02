@@ -186,32 +186,51 @@ export function withoutLinks(text: string): string {
 }
 /**
  * A LINE WITH TOO MANY SYMBOLS FOR KICK (2 Dec, Levvercetti's). Kick counts the
- * ASCII symbols in a line (every character below 128 that is not a letter, a
- * digit or a space: $ . , : % ( ) and the rest) and refuses a line with too
- * many as 400 {"data":"MAX_SPECIAL_CHARS_ERROR"}. Measured: a result line with
- * 20 went out in IsaacBeast's chat on 30 Nov; the !check card for $POPCAT, with
- * 25, was refused on 2 Dec, and the voice was then benched in that chat and the
- * operator mailed to follow the channel, though nothing was wrong with the
- * chat. Such a line is said again cut between its sentences, in order, each
- * piece within KICK_MAX_SYMBOLS; the chat is not benched and nobody is mailed,
- * because the line was the trouble, not the chat.
+ * ASCII symbols in a line outside its links (every character below 128 that is
+ * not a letter, a digit or a space: $ . , : % ( ) " and the rest) and refuses a
+ * line with too many as 400 {"data":"MAX_SPECIAL_CHARS_ERROR"}. Measured on
+ * 2 Dec: oddie's lines in IsaacBeast's chat went out with 10, 9, 5 and 4 such
+ * symbols (the one with 10 had 20 counting its link, so links are not counted);
+ * the !check card for $POPCAT, with 25, was refused, and so was its first half,
+ * with 19. Kick does not say where the limit is; another Kick bot keeps lines
+ * to 10 (github.com/mrazishere/Kick-Chatbot-Deployment), and so does oddie.
+ * The refused card benched the voice in that chat and mailed the operator to
+ * follow the channel, though nothing was wrong with the chat.
+ *
+ * Such a line is said again in pieces Kick takes, in order: cut between its
+ * sentences (one ending in a quote too); a sentence still over the limit
+ * between its phrases (after a comma, a colon or a semicolon, and on either
+ * side of a link); a phrase still over it between its words. The reply goes on
+ * the first piece; the chat is not benched and nobody is mailed, because the
+ * line was the trouble, not the chat. A piece that still cannot get under the
+ * limit (one word) means the line is not said at all, rather than in part.
  */
-export const KICK_MAX_SYMBOLS = 20;
+export const KICK_MAX_SYMBOLS = 10;
 const symbolsRefused = (e: unknown): boolean =>
   (e as { status?: number }).status === 400 && /MAX_SPECIAL_CHARS_ERROR/.test((e as Error)?.message ?? "");
-/** The symbols Kick counts in a line: ASCII characters that are not letters, digits or spaces. */
+const LINK = /https?:\/\/\S+/g;
+/** The symbols Kick counts in a line: ASCII characters outside its links that are not letters, digits or spaces. */
 export function kickSymbols(text: string): number {
   let n = 0;
-  for (const c of text) if (c.charCodeAt(0) < 128 && !/[A-Za-z0-9 ]/.test(c)) n++;
+  for (const c of text.replace(LINK, "")) if (c.charCodeAt(0) < 128 && !/[A-Za-z0-9\s]/.test(c)) n++;
   return n;
 }
-/** A line cut between its sentences into as few pieces as keep each within `max` symbols and 500 characters, in order. A sentence over the limit on its own stays whole. */
+/** A line cut into as few pieces as keep each within `max` symbols and 500 characters, in order:
+ *  between its sentences, a sentence over the limit between its phrases, a phrase over it between its words. */
 export function kickPieces(text: string, max = KICK_MAX_SYMBOLS): string[] {
+  const over = (s: string) => kickSymbols(s) > max;
+  const units: string[] = [];
+  for (const sentence of text.split(/(?<=[.?!]["']?)\s+/)) {
+    if (!over(sentence)) { units.push(sentence); continue; }
+    for (const phrase of sentence.split(/(?<=[,:;])\s+|\s+(?=https?:\/\/)|(?<=https?:\/\/\S+)\s+/)) {
+      units.push(...(over(phrase) ? phrase.split(/\s+/) : [phrase]));
+    }
+  }
   const out: string[] = [];
   let cur = "";
-  for (const s of text.split(/(?<=[.?!])\s+/)) {
-    const next = cur ? `${cur} ${s}` : s;
-    if (cur && (kickSymbols(next) > max || next.length > 500)) { out.push(cur); cur = s; }
+  for (const u of units) {
+    const next = cur ? `${cur} ${u}` : u;
+    if (cur && (kickSymbols(next) > max || next.length > 500)) { out.push(cur); cur = u; }
     else cur = next;
   }
   if (cur) out.push(cur);
@@ -289,8 +308,9 @@ export function kickEngineDeps(d: Pick<KickRouteDeps, "appBaseUrl" | "log" | "ma
       try { await sayLine(line, replyTo); }
       catch (e) {
         // Too many symbols for Kick: the same words in pieces it takes, the reply on the first.
+        // A piece still over the limit would be refused halfway through: then none is said.
         const pieces = symbolsRefused(e) ? kickPieces(noLinks.has(channelId) ? withoutLinks(line) : line) : [];
-        if (pieces.length < 2) throw e;
+        if (pieces.length < 2 || pieces.some((p) => kickSymbols(p) > KICK_MAX_SYMBOLS)) throw e;
         d.log("kick line has too many symbols, oddie says it in pieces", { channel: channelId, pieces: pieces.length });
         for (const [i, p] of pieces.entries()) await sayLine(p, i === 0 ? replyTo : undefined);
       }

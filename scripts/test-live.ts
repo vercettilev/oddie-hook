@@ -966,15 +966,24 @@ console.log("\na Kick line with too many symbols (2 Dec, Levvercetti's !check ca
     accessToken: "voice-tok", refreshToken: null, tokenExpiresAt: null, active: true });
   await saveChannel({ platform: "kick", channelId: "132108626", slug: "levvercetti", name: "Levvercetti", avatar: null,
     accessToken: "lev-tok", refreshToken: null, tokenExpiresAt: null, active: true });
-  // The card Kick refused on 2 Dec, word for word.
+  // The card Kick refused on 2 Dec, word for word, and a line it took in IsaacBeast's chat that morning.
   const card = "$POPCAT (7GCi…W2hr): $0.0281876, down 1.7% in 24h. Market cap $28M. Most traded on Raydium: $469K in the pool, $39K traded in 24h, pool 3 years old. Nobody can mint more or freeze wallets. Top 10 wallets hold 42%. Last hour: 44 buys, 6 sells. Source: CoinGecko";
-  check("Kick counts ASCII symbols only: 25 in the refused card ('…' is not one), 5 in a line it took in IsaacBeast's chat",
-    kickSymbols(card) === 25 && kickSymbols("oddie says NO: ps5 home menu. Think it's wrong? !yes") === 5, String(kickSymbols(card)));
+  const taken = '15 min, still alive. Result: NO on "will IsaacBeast die in the next 15 minutes?" oddie called it. The next one opens with !call. Card: https://app.oddie.fun/live/kick/isaacbeast/call/61';
+  check("Kick counts ASCII symbols outside links: 25 in the refused card ('…' is not one), 10 in a result line it took (20 with its link), 5 in another",
+    kickSymbols(card) === 25 && kickSymbols(taken) === 10 && kickSymbols("oddie says NO: ps5 home menu. Think it's wrong? !yes") === 5,
+    JSON.stringify([kickSymbols(card), kickSymbols(taken)]));
+  check("...and the card's first half, refused too, had 19", kickSymbols(card.slice(0, card.indexOf(" Top 10"))) === 19);
   const pieces = kickPieces(card);
-  check("the card is cut between its sentences into two pieces, each within the limit, nothing lost or reordered",
-    pieces.length === 2 && pieces.every((p) => kickSymbols(p) <= KICK_MAX_SYMBOLS) && pieces.join(" ") === card
-    && pieces[0].startsWith("$POPCAT (7GCi…W2hr): $0.0281876") && pieces[1].endsWith("Source: CoinGecko"), JSON.stringify(pieces));
-  check("...a line within the limit stays one line", kickPieces("Calls are locked for this one. The next one is yours.").length === 1);
+  check("the card is cut between its sentences into three pieces, each within 10, nothing lost or reordered",
+    pieces.length === 3 && pieces.every((p) => kickSymbols(p) <= KICK_MAX_SYMBOLS) && pieces.join(" ") === card
+    && pieces[0] === "$POPCAT (7GCi…W2hr): $0.0281876, down 1.7% in 24h." && pieces[2].endsWith("Source: CoinGecko"), JSON.stringify(pieces));
+  check("...a line within the limit stays one line",
+    kickPieces(taken).length === 1 && kickPieces("Calls are locked for this one. The next one is yours.").length === 1);
+  const opening = LIVE_COPY.opened("will $PENGU (2zMM…uauv) close the next 5m candle green?", 5, "https://app.oddie.fun/live/kick/levvercetti");
+  const openingPieces = kickPieces(opening);
+  check("a token call's opening is cut after its question, the way a person would",
+    kickSymbols(opening) === 12 && openingPieces.length === 2 && openingPieces[0] === 'call: "will $PENGU (2zMM…uauv) close the next 5m candle green?"'
+    && openingPieces[1].startsWith("Type !yes or !no, locks in 5 min.") && openingPieces.join(" ") === opening, JSON.stringify(openingPieces));
   const tried: string[] = [];
   const said: string[] = [];
   const symbolsError = () => {
@@ -992,18 +1001,37 @@ console.log("\na Kick line with too many symbols (2 Dec, Levvercetti's !check ca
   const deps = kickEngineDeps({ appBaseUrl: "https://app.oddie.fun", log: (l) => { logs.push(l); }, voice: "oddiefun" }, chat);
   await deps.say("kick", "132108626", card, "msg-check");
   check("a line Kick refuses for its symbols is said in its pieces, from oddie's account, the reply on the first",
-    said.join(" | ") === `132108626:${pieces[0]}:msg-check | 132108626:${pieces[1]}:-`, said.join(" | "));
+    said.join(" | ") === pieces.map((p, i) => `132108626:${p}:${i === 0 ? "msg-check" : "-"}`).join(" | "), said.join(" | "));
   check("...the refused line is not sent again as it is (not as a plain line either)", tried.filter((t) => t === card).length === 1, String(tried.length));
   check("...nobody is mailed and the chat is not benched",
     alerts.length === 0 && !logs.includes("kick voice cannot post here") && logs.includes("kick line has too many symbols, oddie says it in pieces"), logs.join(" | "));
   said.length = 0;
   await deps.say("kick", "132108626", "Calls are locked for this one. The next one is yours.");
   check("...so the next line goes out at once", said.join(" | ") === "132108626:Calls are locked for this one. The next one is yours.:-", said.join(" | "));
+  // A market's line: 11 symbols outside its page for a PENGU price market.
+  const market = MARKET_COPY.opened("PENGU above $0.004456 at 14:00 UTC?",
+    "https://app.oddie.fun/m/will-pengu-be-above-0004456-at-1400-utc-today-ab12cd", "Levvercetti");
+  const marketPieces = kickPieces(market);
+  check("a market's line is cut after its question: its page and the channel's 2% go on in the second piece",
+    kickSymbols(market) === 11 && marketPieces.length === 2 && marketPieces.every((p) => kickSymbols(p) <= KICK_MAX_SYMBOLS)
+    && marketPieces.join(" ") === market && marketPieces[0] === 'Market open: "PENGU above $0.004456 at 14:00 UTC?"'
+    && marketPieces[1].startsWith("Take YES or NO: https://app.oddie.fun/m/will-pengu-") && marketPieces[1].endsWith("(Levvercetti earns 2% of the pool)"),
+    JSON.stringify(marketPieces));
+  const phrasey = "Odds now: YES 62%, NO 38%, pool $1.20, 4 takers, closes 14:00 UTC; Levvercetti earns 2%";
+  const phrasePieces = kickPieces(phrasey);
+  check("...one sentence with no sentence end is cut between its phrases, never inside one",
+    kickSymbols(phrasey) > KICK_MAX_SYMBOLS && phrasePieces.length === 2 && phrasePieces.every((p) => kickSymbols(p) <= KICK_MAX_SYMBOLS)
+    && phrasePieces.join(" ") === phrasey && phrasePieces.every((p) => /[,:;]$/.test(p) || p === phrasePieces[phrasePieces.length - 1]),
+    JSON.stringify(phrasePieces));
   said.length = 0; logs.length = 0;
-  const oneSentence = "$A $B $C $D $E $F $G $H $I $J $K $L $M $N $O $P $Q $R $S $T $U $V";
-  await deps.say("kick", "132108626", oneSentence);
+  await deps.say("kick", "132108626", market, "msg-oddie");
+  check("...and said that way in Kick, the reply on the first piece",
+    said.join(" | ") === `132108626:${marketPieces[0]}:msg-oddie | 132108626:${marketPieces[1]}:-`, said.join(" | "));
+  said.length = 0; logs.length = 0;
+  const oneWord = `Odds: ${"$".repeat(12)}`;
+  await deps.say("kick", "132108626", oneWord);
   await deps.say("kick", "132108626", "after it");
-  check("a single sentence over the limit is not said, and still nobody is mailed or benched",
+  check("a word over the limit on its own: nothing of that line is said, not even a part, and still nobody is mailed or benched",
     said.join(" | ") === "132108626:after it:-" && alerts.length === 0 && !logs.includes("kick voice cannot post here")
     && logs.includes("kick line not said, too many symbols for Kick even in pieces"), JSON.stringify({ said, logs }));
   setOpsSink(null);
