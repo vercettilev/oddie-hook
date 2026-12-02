@@ -18,7 +18,7 @@ import {
 } from "../src/live/calls.js";
 import { liveStore, saveChannel, channelStandings, allStandings, recentCalls, sealToken, openToken, houseAccounts, _resetLiveStore } from "../src/store/live.js";
 import { chatFromKick, verifyKickSignature, subscribeToChannel } from "../src/kick/client.js";
-import { kickRouter, kickEngineDeps, _resetKickVoice, withoutLinks, kickSymbols, kickPieces, KICK_MAX_SYMBOLS, type KickChat, type KickSignIn } from "../src/kick/routes.js";
+import { kickRouter, kickEngineDeps, _resetKickVoice, withoutLinks, kickSymbols, kickPieces, kickPlain, KICK_MAX_SYMBOLS, type KickChat, type KickSignIn } from "../src/kick/routes.js";
 import { setOpsSink, type Alert } from "../src/live/openedMail.js";
 import { openFromChat, MARKET_COPY, type ChatMarketDeps } from "../src/live/claims.js";
 import {
@@ -969,70 +969,81 @@ console.log("\na Kick line with too many symbols (2 Dec, Levvercetti's !check ca
   // The card Kick refused on 2 Dec, word for word, and a line it took in IsaacBeast's chat that morning.
   const card = "$POPCAT (7GCi…W2hr): $0.0281876, down 1.7% in 24h. Market cap $28M. Most traded on Raydium: $469K in the pool, $39K traded in 24h, pool 3 years old. Nobody can mint more or freeze wallets. Top 10 wallets hold 42%. Last hour: 44 buys, 6 sells. Source: CoinGecko";
   const taken = '15 min, still alive. Result: NO on "will IsaacBeast die in the next 15 minutes?" oddie called it. The next one opens with !call. Card: https://app.oddie.fun/live/kick/isaacbeast/call/61';
-  check("Kick counts ASCII symbols outside links: 25 in the refused card ('…' is not one), 10 in a result line it took (20 with its link), 5 in another",
-    kickSymbols(card) === 25 && kickSymbols(taken) === 10 && kickSymbols("oddie says NO: ps5 home menu. Think it's wrong? !yes") === 5,
+  check("symbols are counted outside links, '…' among them: 26 in the refused card, 10 in a result line Kick took (20 with its link), 5 in another",
+    kickSymbols(card) === 26 && kickSymbols(taken) === 10 && kickSymbols("oddie says NO: ps5 home menu. Think it's wrong? !yes") === 5,
     JSON.stringify([kickSymbols(card), kickSymbols(taken)]));
-  check("...and the card's first half, refused too, had 19", kickSymbols(card.slice(0, card.indexOf(" Top 10"))) === 19);
-  const pieces = kickPieces(card);
-  check("the card is cut between its sentences into three pieces, each within 10, nothing lost or reordered",
-    pieces.length === 3 && pieces.every((p) => kickSymbols(p) <= KICK_MAX_SYMBOLS) && pieces.join(" ") === card
-    && pieces[0] === "$POPCAT (7GCi…W2hr): $0.0281876, down 1.7% in 24h." && pieces[2].endsWith("Source: CoinGecko"), JSON.stringify(pieces));
+  check("...and the card's first third, refused too, has 11 that way", kickSymbols(card.slice(0, card.indexOf(" Market cap"))) === 11);
+  const plainCard = kickPlain(card);
+  check("the card said plainer: no '…', '$', '%' or brackets, the same words otherwise",
+    plainCard === "POPCAT 7GCi..W2hr: 0.0281876 USD, down 1.7 percent in 24h. Market cap 28M USD. Most traded on Raydium: 469K USD in the pool, 39K USD traded in 24h, pool 3 years old. Nobody can mint more or freeze wallets. Top 10 wallets hold 42 percent. Last hour: 44 buys, 6 sells. Source: CoinGecko",
+    plainCard);
+  check("...links stay as they are", kickPlain("Card: https://app.oddie.fun/m/x-1?a=$5&b=(2)%") === "Card: https://app.oddie.fun/m/x-1?a=$5&b=(2)%");
+  const pieces = kickPieces(plainCard);
+  check("the plain card cut into pieces of at most 10 symbols, nothing lost or reordered",
+    pieces.length >= 2 && pieces.every((p) => kickSymbols(p) <= KICK_MAX_SYMBOLS) && pieces.join(" ") === plainCard, JSON.stringify(pieces));
   check("...a line within the limit stays one line",
     kickPieces(taken).length === 1 && kickPieces("Calls are locked for this one. The next one is yours.").length === 1);
   const opening = LIVE_COPY.opened("will $PENGU (2zMM…uauv) close the next 5m candle green?", 5, "https://app.oddie.fun/live/kick/levvercetti");
-  const openingPieces = kickPieces(opening);
-  check("a token call's opening is cut after its question, the way a person would",
-    kickSymbols(opening) === 12 && openingPieces.length === 2 && openingPieces[0] === 'call: "will $PENGU (2zMM…uauv) close the next 5m candle green?"'
-    && openingPieces[1].startsWith("Type !yes or !no, locks in 5 min.") && openingPieces.join(" ") === opening, JSON.stringify(openingPieces));
+  const openingPieces = kickPieces(kickPlain(opening));
+  check("a token call's opening, plainer and in pieces, keeps the question and how to answer together and puts the standings after",
+    openingPieces.length === 2 && openingPieces[0] === 'call: "will PENGU 2zMM..uauv close the next 5m candle green?" Type !yes or !no, locks in 5 min.'
+    && openingPieces[1] === "Standings: https://app.oddie.fun/live/kick/levvercetti", JSON.stringify(openingPieces));
+  const market = MARKET_COPY.opened("PENGU above $0.004456 at 14:00 UTC?",
+    "https://app.oddie.fun/m/will-pengu-be-above-0004456-at-1400-utc-today-ab12cd", "Levvercetti");
+  const plainMarket = kickPlain(market);
+  check("a market's line said plainer keeps its page and the channel's 2%, in words",
+    plainMarket === 'Market open: "PENGU above 0.004456 USD at 14:00 UTC?" Take YES or NO: https://app.oddie.fun/m/will-pengu-be-above-0004456-at-1400-utc-today-ab12cd Levvercetti earns 2 percent of the pool',
+    plainMarket);
+  const phrasey = "Odds now: YES 62%, NO 38%, pool $1.20, 4 takers, closes 14:00 UTC; Levvercetti earns 2%";
+  const phrasePieces = kickPieces(phrasey);
+  check("one sentence with no sentence end is cut between its phrases, never inside one",
+    kickSymbols(phrasey) > KICK_MAX_SYMBOLS && phrasePieces.length === 2 && phrasePieces.every((p) => kickSymbols(p) <= KICK_MAX_SYMBOLS)
+    && phrasePieces.join(" ") === phrasey && phrasePieces.every((p) => /[,:;]$/.test(p) || p === phrasePieces[phrasePieces.length - 1]),
+    JSON.stringify(phrasePieces));
+  // Kick does not say which characters it counts. Whatever its rule, the line gets through, said as plainly as it has to be.
   const tried: string[] = [];
-  const said: string[] = [];
+  const said: { text: string; reply: string }[] = [];
   const symbolsError = () => {
     const e = new Error('kick POST /chat 400 {"data":"MAX_SPECIAL_CHARS_ERROR","message":"Bad Request"}') as Error & { status?: number };
     e.status = 400; return e;
   };
+  const outsideLinks = (t: string) => t.replace(/https?:\/\/\S+/g, "");
+  const rules: [string, (t: string) => boolean][] = [
+    ["every symbol counts, 10 at most", (t) => kickSymbols(t) > KICK_MAX_SYMBOLS],
+    ["'…' is refused", (t) => outsideLinks(t).includes("…")],
+    ["'$', '%' and brackets count, 3 at most", (t) => [...outsideLinks(t)].filter((c) => "$%()".includes(c)).length > 3],
+  ];
+  let refuses = rules[0][1];
   const chat: KickChat = {
     bot: async () => { const e = new Error("kick POST /chat 404") as Error & { status?: number }; e.status = 404; throw e; },
-    user: async (_t, ch, text, reply) => {
+    user: async (_t, _ch, text, reply) => {
       tried.push(text);
-      if (kickSymbols(text) > KICK_MAX_SYMBOLS) throw symbolsError();
-      said.push(`${ch}:${text}:${reply ?? "-"}`);
+      if (refuses(text)) throw symbolsError();
+      said.push({ text, reply: reply ?? "-" });
     },
   };
   const deps = kickEngineDeps({ appBaseUrl: "https://app.oddie.fun", log: (l) => { logs.push(l); }, voice: "oddiefun" }, chat);
-  await deps.say("kick", "132108626", card, "msg-check");
-  check("a line Kick refuses for its symbols is said in its pieces, from oddie's account, the reply on the first",
-    said.join(" | ") === pieces.map((p, i) => `132108626:${p}:${i === 0 ? "msg-check" : "-"}`).join(" | "), said.join(" | "));
-  check("...the refused line is not sent again as it is (not as a plain line either)", tried.filter((t) => t === card).length === 1, String(tried.length));
-  check("...nobody is mailed and the chat is not benched",
-    alerts.length === 0 && !logs.includes("kick voice cannot post here") && logs.includes("kick line has too many symbols, oddie says it in pieces"), logs.join(" | "));
+  for (const [name, rule] of rules) {
+    refuses = rule;
+    for (const [what, line, reply] of [["the card", card, "msg-check"], ["the market's line", market, "msg-oddie"], ["the token call's opening", opening, "msg-call"]] as const) {
+      said.length = 0; tried.length = 0; logs.length = 0;
+      await deps.say("kick", "132108626", line, reply);
+      const heard = said.map((x) => x.text).join(" ");
+      const ok = said.length > 0 && said.every((x) => !rule(x.text)) && said[0].reply === reply && said.slice(1).every((x) => x.reply === "-")
+        && (heard === line || heard === kickPlain(line)) && tried.filter((t) => t === line).length === 1;
+      check(`Kick that refuses lines where ${name}: ${what} gets through whole, the reply on its first line`, ok, JSON.stringify({ said, tried }));
+    }
+  }
+  check("...nobody is mailed and the chat is never benched", alerts.length === 0 && !logs.includes("kick voice cannot post here"), logs.join(" | "));
+  refuses = rules[0][1];
   said.length = 0;
   await deps.say("kick", "132108626", "Calls are locked for this one. The next one is yours.");
-  check("...so the next line goes out at once", said.join(" | ") === "132108626:Calls are locked for this one. The next one is yours.:-", said.join(" | "));
-  // A market's line: 11 symbols outside its page for a PENGU price market.
-  const market = MARKET_COPY.opened("PENGU above $0.004456 at 14:00 UTC?",
-    "https://app.oddie.fun/m/will-pengu-be-above-0004456-at-1400-utc-today-ab12cd", "Levvercetti");
-  const marketPieces = kickPieces(market);
-  check("a market's line is cut after its question: its page and the channel's 2% go on in the second piece",
-    kickSymbols(market) === 11 && marketPieces.length === 2 && marketPieces.every((p) => kickSymbols(p) <= KICK_MAX_SYMBOLS)
-    && marketPieces.join(" ") === market && marketPieces[0] === 'Market open: "PENGU above $0.004456 at 14:00 UTC?"'
-    && marketPieces[1].startsWith("Take YES or NO: https://app.oddie.fun/m/will-pengu-") && marketPieces[1].endsWith("(Levvercetti earns 2% of the pool)"),
-    JSON.stringify(marketPieces));
-  const phrasey = "Odds now: YES 62%, NO 38%, pool $1.20, 4 takers, closes 14:00 UTC; Levvercetti earns 2%";
-  const phrasePieces = kickPieces(phrasey);
-  check("...one sentence with no sentence end is cut between its phrases, never inside one",
-    kickSymbols(phrasey) > KICK_MAX_SYMBOLS && phrasePieces.length === 2 && phrasePieces.every((p) => kickSymbols(p) <= KICK_MAX_SYMBOLS)
-    && phrasePieces.join(" ") === phrasey && phrasePieces.every((p) => /[,:;]$/.test(p) || p === phrasePieces[phrasePieces.length - 1]),
-    JSON.stringify(phrasePieces));
+  check("a line Kick takes goes out exactly as written", said.map((x) => x.text).join(" | ") === "Calls are locked for this one. The next one is yours.", JSON.stringify(said));
   said.length = 0; logs.length = 0;
-  await deps.say("kick", "132108626", market, "msg-oddie");
-  check("...and said that way in Kick, the reply on the first piece",
-    said.join(" | ") === `132108626:${marketPieces[0]}:msg-oddie | 132108626:${marketPieces[1]}:-`, said.join(" | "));
-  said.length = 0; logs.length = 0;
-  const oneWord = `Odds: ${"$".repeat(12)}`;
-  await deps.say("kick", "132108626", oneWord);
+  await deps.say("kick", "132108626", `Odds: ${"$".repeat(12)}`);
   await deps.say("kick", "132108626", "after it");
-  check("a word over the limit on its own: nothing of that line is said, not even a part, and still nobody is mailed or benched",
-    said.join(" | ") === "132108626:after it:-" && alerts.length === 0 && !logs.includes("kick voice cannot post here")
+  check("a word Kick will not take even plain and alone: nothing of that line is said, not a part, and still nobody is mailed or benched",
+    said.map((x) => x.text).join(" | ") === "after it" && alerts.length === 0 && !logs.includes("kick voice cannot post here")
     && logs.includes("kick line not said, too many symbols for Kick even in pieces"), JSON.stringify({ said, logs }));
   setOpsSink(null);
 }
