@@ -481,16 +481,28 @@ console.log("\nhow it works plays a call on every door (Lev, 3 Nov, after CRSH)"
   check("how it works is one stream page, one door per platform, in this order",
     landing.includes('<div class="tale reveal" id="tale">')
     && ["Kick", "Twitch", "X Live", "YouTube"].every((n, i) => new RegExp(`data-door="${i}"[^>]*>(?:<svg[^]*?</svg>)?${n}</button>`).test(tale)));
-  check("...each door its own kind of stream: a shooter, a chart, a card game, a battle royale",
-    ['app: "kick"', 'app: "tw"', 'app: "xl"', 'app: "yt"'].every((k, i, all) => script.includes(k) && (i === 0 || script.indexOf(all[i - 1]) < script.indexOf(k)))
-    && ["sc--fps", "sc--chart", "sc--cards", "sc--br"].every((k) => script.includes(k)));
+  check("...each door its own stream",
+    ['app: "kick"', 'app: "tw"', 'app: "xl"', 'app: "yt"'].every((k, i, all) => script.includes(k) && (i === 0 || script.indexOf(all[i - 1]) < script.indexOf(k))));
+  /* A REAL STREAM ON EVERY DOOR (Lev, 2 Dec): each door plays its own clip,
+     cut so the result is on the stream's screen at the moment the story has
+     Oddie read it, with its first frame and the frame of its result beside
+     it. A clip is a few seconds of picture, so it stays small. */
+  const clips = ["kick", "twitch", "x", "youtube"];
+  const size = (f: string) => { try { return statSync(`public/tale/${f}`).size; } catch { return 0; } };
+  check("...and every door plays a real clip, kept small",
+    clips.every((k) => script.includes(`clip: "${k}", won: 7000`))
+    && clips.every((k) => size(`${k}.webp`) > 0 && size(`${k}-won.webp`) > 0 && size(`${k}.mp4`) > 0 && size(`${k}.mp4`) < 4_000_000),
+    clips.map((k) => `${k}.mp4 ${size(`${k}.mp4`)}`).join(", "));
+  check("...that plays muted and inline, and none at all with reduced motion",
+    script.includes('v.muted = true; v.playsInline = true;') && script.includes('v.setAttribute("muted", ""); v.setAttribute("playsinline", "");')
+    && script.indexOf("if (reduced) { show(0, true); return; }") > 0);
   /* EVERY LINE ODDIE SAYS ON SCREEN IS ITS REAL LINE for that call, built here
      from LIVE_COPY: the call opening, the room's split and the result. */
   const stories = [
-    { q: "Does he clutch this round?", yes: ["nova", "mo"], no: ["kai"], outcome: "yes" as const },
-    { q: "BTC closes this 5m candle green?", yes: ["tom", "ash"], no: ["lena"], outcome: "yes" as const },
-    { q: "Can Kai beat Mira?", yes: ["jules"], no: ["piaplays", "dexdraws"], outcome: "no" as const },
-    { q: "Does she win this match?", yes: ["sammy", "raytm"], no: ["lu"], outcome: "yes" as const },
+    { q: "Will he die in the next 15 minutes?", yes: ["nova", "mo"], no: ["kai"], outcome: "yes" as const },
+    { q: "Does he beat the clock?", yes: ["tom", "ash"], no: ["lena"], outcome: "no" as const },
+    { q: "Does he win this game?", yes: ["jules"], no: ["piaplays", "dexdraws"], outcome: "no" as const },
+    { q: "Does he make it out alive?", yes: ["sammy", "raytm"], no: ["lu"], outcome: "yes" as const },
   ];
   const linesOf = (st: (typeof stories)[number]) => {
     const t = { yes: st.yes.length, no: st.no.length };
@@ -502,8 +514,9 @@ console.log("\nhow it works plays a call on every door (Lev, 3 Nov, after CRSH)"
     const missing = linesOf(st).filter((l) => !script.includes(JSON.stringify(l)));
     check(`Oddie says its real lines for "${st.q}"`, missing.length === 0, missing.join(" | "));
   }
-  check("without script it is the Kick story, finished: the round won and the call settled",
-    tale.includes('<div class="sc sc--fps is-won"') && linesOf(stories[0]).every((l) => tale.includes(`<b class="k0">oddiefun</b>: ${l}</p>`)));
+  check("without script it is the Kick story, finished: its result on screen and the call settled",
+    tale.includes('<div class="sc is-won" aria-hidden="true"><img class="sc__still" src="/tale/kick-won.webp?v=2"')
+    && linesOf(stories[0]).every((l) => tale.includes(`<b class="k0">oddiefun</b>: ${l}</p>`)));
   check("it moves only on screen, and never on its own with reduced motion",
     script.includes("if (reduced) { show(0, true); return; }") && script.includes("}, { threshold: 0.35 }).observe(tale);"));
   check("the caption says the one number", tale.includes("<b>Oddie settles it in seconds.</b>"));

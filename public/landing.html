@@ -1030,8 +1030,8 @@
      it plays; without script it is the whole Kick conversation. No translate
      on .tale: it carries .reveal (see KAIDE above). */
   /* EVERY DOOR, ITS OWN STREAM (Lev, 3 Nov, after CRSH). The window is a
-     stream page in small: the stream drawn on the left, the app's own chat on
-     the right, one door per platform above. Fixed heights once script runs,
+     stream page in small: a real stream on the left (since 2 Dec), the app's
+     own chat on the right, one door per platform above. Fixed heights once script runs,
      so a story never moves the page. No translate on .tale: it carries
      .reveal (see KAIDE above). */
   .tale{grid-column:1/-1;width:100%;max-width:920px;margin:clamp(22px,3vw,40px) auto 0}
@@ -1049,43 +1049,15 @@
   .tale__cap{margin:16px 0 0;font-family:var(--mono);font-size:12px;letter-spacing:.12em;text-transform:uppercase;
     color:rgba(251,252,244,.66)}
   .tale__cap b{color:var(--yellow);font-weight:700}
-  /* THE STREAM, DRAWN. Each scene is plain shapes in the page's own palette:
-     a game's HUD, a chart, a table, a map. The result arrives as a banner
-     across the middle, the moment Oddie reads. */
+  /* THE STREAM, REAL (Lev, 2 Dec: "gerçek oyun veya yayın kesitleri"). Each
+     door plays a few seconds of a real stream, the game only, and the result
+     is the stream's own screen (wasted, OUT OF TIME, DEFEAT, EXTRACTED), on it
+     at the moment the story has Oddie read it. Under the clip is its first
+     frame; without the clip, the frame of the result takes its place. */
   .sc{position:relative;aspect-ratio:16/9;overflow:hidden;background:#0b0f16;border:2px solid rgba(251,252,244,.22);
     box-shadow:6px 7px 0 var(--pink);rotate:-.6deg;color:#fff;font-family:var(--mono)}
-  .sc svg{position:absolute;inset:0;width:100%;height:100%}
-  .sc__live{position:absolute;left:10px;top:10px;padding:2px 7px;background:#e01e3c;color:#fff;font-size:11px;font-weight:800;letter-spacing:.1em}
-  .sc__hud{position:absolute;left:0;right:0;top:10px;display:flex;justify-content:center;gap:12px;align-items:center;font-size:13px;font-weight:800}
-  .sc__hud b{padding:2px 10px;background:rgba(0,0,0,.55);font-size:15px}
-  .sc__ct{color:#7cc4ff} .sc__t{color:#ffb35c}
-  .sc__vs{position:absolute;right:12px;top:44px;padding:3px 9px;background:rgba(0,0,0,.6);color:#ff5d5d;font-size:13px;font-weight:800}
-  .sc__x{position:absolute;left:50%;top:52%;width:22px;height:22px;translate:-50% -50%}
-  .sc__x::before,.sc__x::after{content:"";position:absolute;background:#53FC19}
-  .sc__x::before{left:10px;top:0;width:2px;height:22px} .sc__x::after{top:10px;left:0;height:2px;width:22px}
-  .sc__ammo{position:absolute;right:12px;bottom:10px;font-size:14px;font-weight:800;color:#fff}
-  .sc__hp{position:absolute;left:12px;bottom:10px;font-size:14px;font-weight:800;color:#53FC19}
-  .sc__pair{position:absolute;left:12px;top:36px;margin:0;font-size:12px;font-weight:800;color:rgba(255,255,255,.8)}
-  .sc__px{position:absolute;right:12px;top:32px;margin:0;font-size:16px;font-weight:800;color:#26d07c}
-  .sc__clock{position:absolute;right:12px;bottom:10px;margin:0;font-size:12px;color:rgba(255,255,255,.7)}
-  /* The candle still forming is short until it closes, then it is the green one. */
-  .sc--chart .sc__last{scale:1 .14;transition:scale .6s cubic-bezier(.16,1,.3,1)}
-  .sc--chart.is-won .sc__last{scale:1 1}
-  .sc__felt{position:absolute;left:12%;right:12%;top:22%;bottom:16%;border-radius:50%;background:radial-gradient(ellipse at center,#1f6b46,#0f3b27);
-    border:5px solid #3a2414;display:flex;align-items:center;justify-content:center;gap:5px}
-  .sc__card{display:grid;place-items:center;width:9%;aspect-ratio:5/7;background:#fff;border-radius:4px;color:#111;font-size:13px;font-weight:800}
-  .sc__card.r{color:#d1203c}
-  .sc__seat{position:absolute;top:8%;padding:3px 8px;background:rgba(0,0,0,.6);font-size:12px;font-weight:800}
-  .sc__seat--a{left:6%} .sc__seat--b{right:6%}
-  .sc__left{position:absolute;right:12px;top:10px;margin:0;padding:2px 8px;background:rgba(0,0,0,.6);font-size:13px;font-weight:800}
-  .sc__ban{position:absolute;left:0;right:0;top:50%;translate:0 -50%;margin:0;padding:10px 0;text-align:center;
-    background:rgba(2,3,2,.72);font-family:var(--display);font-size:clamp(26px,4.2vw,44px);line-height:1;text-transform:uppercase;
-    color:var(--yellow);text-shadow:3px 3px 0 var(--pink);opacity:0;scale:.86;transition:opacity .25s ease-out,scale .35s cubic-bezier(.16,1,.3,1)}
-  .sc__ban small{display:block;margin-top:6px;font-family:var(--mono);font-size:12px;letter-spacing:.14em;color:#fff;text-shadow:none}
-  .sc.is-won .sc__ban{opacity:1;scale:1}
-  /* The table's cards stay in sight: its result runs along the bottom. */
-  .sc--cards .sc__ban{top:auto;bottom:6%;translate:none}
-  @media (prefers-reduced-motion:reduce){.sc__ban,.sc--chart .sc__last{transition:none}}
+  .sc__still,.sc__v{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover}
+  .sc__live{position:absolute;left:10px;top:10px;z-index:1;padding:2px 7px;background:#e01e3c;color:#fff;font-size:11px;font-weight:800;letter-spacing:.1em}
   .chat{background:#0f1210;border:2px solid rgba(251,252,244,.22);padding:14px 14px 12px;
     color:var(--cream);box-shadow:6px 7px 0 var(--pink)}
   .chat__src{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:11px;
@@ -1436,7 +1408,7 @@ html{-webkit-tap-highlight-color:transparent}
            time the four-door story below plays. -->
       <!--TALE-->
       <!-- EVERY DOOR, ITS OWN STREAM (Lev, 3 Nov). Without script this is the
-           Kick story, finished: the round won on screen and the call settled in
+           Kick story, finished: its result on screen and the call settled in
            chat. The script plays it, then Twitch, X Live and YouTube. -->
       <div class="tale reveal" id="tale">
         <div class="tale__doors" role="tablist" aria-label="Where it runs">
@@ -1446,18 +1418,18 @@ html{-webkit-tap-highlight-color:transparent}
           <button class="tale__door" type="button" role="tab" data-door="3" aria-selected="false"><svg class="mk" width="16" height="16" aria-hidden="true"><use href="#mk-youtube"/></svg>YouTube</button>
         </div>
         <div class="tale__stage">
-          <div class="tale__scene"><div class="sc sc--fps is-won" aria-hidden="true"><svg viewBox="0 0 320 180" preserveAspectRatio="none"><rect width="320" height="180" fill="#141b26"/><polygon points="0,0 110,45 110,120 0,180" fill="#182030"/><polygon points="320,0 210,45 210,120 320,180" fill="#1a2333"/><rect x="110" y="45" width="100" height="75" fill="#1d2533"/><rect x="146" y="62" width="28" height="58" fill="#3d5070"/><rect x="156" y="84" width="8" height="26" fill="#0a0d12"/><polygon points="0,180 110,120 210,120 320,180" fill="#10151e"/><rect x="226" y="108" width="30" height="24" fill="#4a3a26"/><rect x="58" y="118" width="26" height="22" fill="#4a3a26"/><polygon points="236,180 262,132 300,138 320,180" fill="#2b2f36"/></svg><span class="sc__live">LIVE</span><p class="sc__hud"><span class="sc__ct">CT 12</span><b>0:31</b><span class="sc__t">11 T</span></p><span class="sc__vs">1 v 2</span><i class="sc__x"></i><span class="sc__hp">&#9829; 64</span><span class="sc__ammo">18 / 90</span><p class="sc__ban">Round won<small>Clutch 1 v 2</small></p></div></div>
+          <div class="tale__scene"><div class="sc is-won" aria-hidden="true"><img class="sc__still" src="/tale/kick-won.webp?v=2" alt="" width="1280" height="720" loading="lazy" decoding="async"><span class="sc__live">LIVE</span></div></div>
           <div class="chat tale__chat" data-app="kick">
             <p class="chat__src"><svg class="mk" width="16" height="16" aria-hidden="true"><use href="#mk-kick"/></svg> <span class="tale__where">Kick chat</span></p>
             <div class="tale__feed" aria-live="off">
-              <p class="msg kc"><b class="k2">kai</b>: 1v2 he's cooked</p>
-              <p class="msg kc"><b class="k1">rexplays</b>: !call Does he clutch this round?</p>
-              <p class="msg kc"><b class="k0">oddiefun</b>: call: "Does he clutch this round?" Type !yes or !no, earlier calls score more</p>
+              <p class="msg kc"><b class="k2">kai</b>: he's fine, open water</p>
+              <p class="msg kc"><b class="k1">rexplays</b>: !call Will he die in the next 15 minutes?</p>
+              <p class="msg kc"><b class="k0">oddiefun</b>: call: "Will he die in the next 15 minutes?" Type !yes or !no, earlier calls score more</p>
               <p class="msg kc"><b class="k3">nova</b>: !yes</p>
               <p class="msg kc"><b class="k2">kai</b>: !no</p>
               <p class="msg kc"><b class="k1">mo</b>: !yes</p>
               <p class="msg kc"><b class="k0">oddiefun</b>: @nova @mo yes · @kai no → 67% yes</p>
-              <p class="msg kc"><b class="k0">oddiefun</b>: Result: YES on "Does he clutch this round?" Called it: @nova @mo.</p>
+              <p class="msg kc"><b class="k0">oddiefun</b>: Result: YES on "Will he die in the next 15 minutes?" Called it: @nova @mo.</p>
             </div>
           </div>
         </div>
@@ -1625,15 +1597,17 @@ html{-webkit-tap-highlight-color:transparent}
     setInterval(tick, 1000);
   })();
 
-  /* HOW IT WORKS, ON EVERY DOOR (Lev, 3 Nov, after CRSH). Four streams, one
-     per door, each chat drawn as that app draws it: a shooter's round on
-     Kick, a 5-minute candle on Twitch, a card game on X Live, a battle royale
-     on YouTube. The chat opens a call, the room answers, the stream shows the
-     result and Oddie settles it. Every line Oddie says is its real line for
-     that call (LIVE_COPY in src/live/calls.ts; test-front-door builds each
-     one from it). It plays only while on screen, a door jumps to its story,
-     and with reduced motion nothing moves on its own: a door shows its story
-     finished. Without script the Kick story is there, finished. */
+  /* HOW IT WORKS, ON EVERY DOOR (Lev, 3 Nov, after CRSH; real streams since
+     2 Dec). Four streams, one per door, each chat drawn as that app draws it
+     and each stream a few seconds of a real one, the game only: GTA 6 on
+     Kick, a run against the clock on Twitch, a card game on X Live, a run
+     that makes it out on YouTube. The chat opens a call, the room answers,
+     the stream shows the result and Oddie settles it. Every line Oddie says
+     is its real line for that call (LIVE_COPY in src/live/calls.ts;
+     test-front-door builds each one from it). It plays only while on
+     screen, a door jumps to its story, and with reduced motion nothing moves
+     on its own: a door shows its story finished, on the frame of its result,
+     and no clip loads. Without script the Kick story is there, finished. */
   (function () {
     var tale = document.getElementById("tale");
     if (!tale) return;
@@ -1643,62 +1617,65 @@ html{-webkit-tap-highlight-color:transparent}
     var reduced = window.matchMedia ? matchMedia("(prefers-reduced-motion: reduce)").matches : false;
     function esc(t) { return String(t).replace(/[&<>]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]; }); }
 
-    /* The four streams, drawn: plain shapes, a HUD, and the result banner. */
-    var FPS = '<div class="sc sc--fps" aria-hidden="true"><svg viewBox="0 0 320 180" preserveAspectRatio="none"><rect width="320" height="180" fill="#141b26"/><polygon points="0,0 110,45 110,120 0,180" fill="#182030"/><polygon points="320,0 210,45 210,120 320,180" fill="#1a2333"/><rect x="110" y="45" width="100" height="75" fill="#1d2533"/><rect x="146" y="62" width="28" height="58" fill="#3d5070"/><rect x="156" y="84" width="8" height="26" fill="#0a0d12"/><polygon points="0,180 110,120 210,120 320,180" fill="#10151e"/><rect x="226" y="108" width="30" height="24" fill="#4a3a26"/><rect x="58" y="118" width="26" height="22" fill="#4a3a26"/><polygon points="236,180 262,132 300,138 320,180" fill="#2b2f36"/></svg><span class="sc__live">LIVE</span><p class="sc__hud"><span class="sc__ct">CT 12</span><b>0:31</b><span class="sc__t">11 T</span></p><span class="sc__vs">1 v 2</span><i class="sc__x"></i><span class="sc__hp">&#9829; 64</span><span class="sc__ammo">18 / 90</span><p class="sc__ban">Round won<small>Clutch 1 v 2</small></p></div>';
-    var CANDLES = [[118, 96, 128, 90], [96, 104, 108, 92], [104, 88, 110, 84], [88, 92, 98, 80], [92, 78, 96, 72], [78, 84, 90, 74],
-      [84, 70, 88, 64], [70, 76, 80, 66], [76, 64, 80, 58], [64, 72, 76, 60], [72, 60, 74, 54], [60, 66, 70, 56], [66, 58, 70, 52]];
-    function chart() {
-      var bars = CANDLES.map(function (c, i) {
-        var x = 14 + i * 21, up = c[1] < c[0], top = Math.min(c[0], c[1]), h = Math.max(2, Math.abs(c[0] - c[1]));
-        return '<line x1="' + (x + 6) + '" x2="' + (x + 6) + '" y1="' + c[3] + '" y2="' + c[2] + '" stroke="' + (up ? "#26d07c" : "#f0465a") + '"/>'
-          + '<rect x="' + x + '" y="' + top + '" width="12" height="' + h + '" fill="' + (up ? "#26d07c" : "#f0465a") + '"/>';
-      }).join("");
-      return '<div class="sc sc--chart" aria-hidden="true"><svg viewBox="0 0 320 180" preserveAspectRatio="none"><rect width="320" height="180" fill="#0e1117"/>'
-        + '<g stroke="#1c222c"><line x1="0" x2="320" y1="45" y2="45"/><line x1="0" x2="320" y1="90" y2="90"/><line x1="0" x2="320" y1="135" y2="135"/></g>'
-        + bars + '<rect class="sc__last" x="287" y="30" width="12" height="28" fill="#26d07c" style="transform-box:fill-box;transform-origin:50% 100%"/></svg>'
-        + '<span class="sc__live">LIVE</span><p class="sc__pair">BTC/USDT &middot; 5m</p><p class="sc__px">88,412</p><p class="sc__clock">closes in 0:07</p>'
-        + '<p class="sc__ban">Closed green &#9650;<small>BTC/USDT &middot; 5m candle</small></p></div>';
+    /* THE CLIPS (public/tale). <clip>.mp4 is 11.5 s, muted, 1280x720, cut from
+       the stream so its result is on screen at st.won; <clip>.webp is its
+       first frame and <clip>-won.webp the frame of the result. Where they
+       come from: kick, Isaac's GTA 6 stream on Kick (30 Nov, call 56, which
+       Oddie settled off the wasted screen); twitch and youtube, Aleksa's VS
+       Protocol runs on Solana Gaming's show on X (29 Oct, both settled off
+       the screen); x, Showdown's Beat Stan on X (9 Nov). Face cams, chat
+       overlays and names are cropped out. One clip loads at a time, the next
+       while this one plays; with data saver on none does and the stills tell
+       the story. */
+    var V = "?v=2";
+    var lite = !!(navigator.connection && navigator.connection.saveData);
+    var vids = {};
+    function still(k, won) { return "/tale/" + k + (won ? "-won" : "") + ".webp" + V; }
+    function clip(k) {
+      if (!vids[k]) {
+        var v = vids[k] = document.createElement("video");
+        v.className = "sc__v"; v.muted = true; v.playsInline = true; v.preload = "auto";
+        v.setAttribute("muted", ""); v.setAttribute("playsinline", "");
+        v.poster = still(k); v.src = "/tale/" + k + ".mp4" + V;
+      }
+      return vids[k];
     }
-    var CARDS = '<div class="sc sc--cards" aria-hidden="true"><span class="sc__live">LIVE</span><span class="sc__seat sc__seat--a">KAI &middot; 860</span><span class="sc__seat sc__seat--b">MIRA &middot; 1,240</span>'
-      + '<div class="sc__felt"><i class="sc__card">K&#9824;</i><i class="sc__card r">K&#9830;</i><i class="sc__card">7&#9827;</i><i class="sc__card r">2&#9829;</i><i class="sc__card">K&#9827;</i></div>'
-      + '<p class="sc__ban">Victory<small>Winner: Mira</small></p></div>';
-    var BR = '<div class="sc sc--br" aria-hidden="true"><svg viewBox="0 0 320 180" preserveAspectRatio="none"><rect width="320" height="180" fill="#16301f"/>'
-      + '<path d="M0 120 C60 100 90 140 150 118 S250 90 320 112 V180 H0Z" fill="#1d3d27"/><path d="M40 0 C80 30 60 60 110 70 S180 40 220 0Z" fill="#12261a"/>'
-      + '<circle cx="168" cy="92" r="58" fill="none" stroke="#a78bfa" stroke-width="3" stroke-dasharray="6 5"/><circle cx="170" cy="95" r="4" fill="#FCF604"/>'
-      + '<circle cx="142" cy="80" r="3" fill="#f0465a"/><circle cx="196" cy="110" r="3" fill="#f0465a"/></svg>'
-      + '<span class="sc__live">LIVE</span><p class="sc__left">3 LEFT</p><p class="sc__ban">#1 Winner<small>Last one standing</small></p></div>';
+    function scene(st, won) {
+      return '<div class="sc' + (won ? " is-won" : "") + '" aria-hidden="true"><img class="sc__still" src="' + still(st.clip, won)
+        + '" alt="" width="1280" height="720" decoding="async"><span class="sc__live">LIVE</span></div>';
+    }
 
     /* [at ms, colour class, name, handle (X only), what they type]. Oddie's
        lines are LIVE_COPY.opened, .split and .settled for that call. */
     var STORIES = [
-      { app: "kick", where: "Kick chat", mark: "#mk-kick", scene: function () { return FPS; }, won: 7000, lines: [
-        [600, "k2", "kai", "", "1v2 he's cooked"],
-        [1500, "k1", "rexplays", "", "!call Does he clutch this round?"],
-        [2400, "k0", "oddiefun", "", "call: \"Does he clutch this round?\" Type !yes or !no, earlier calls score more"],
+      { app: "kick", where: "Kick chat", mark: "#mk-kick", clip: "kick", won: 7000, lines: [
+        [600, "k2", "kai", "", "he's fine, open water"],
+        [1500, "k1", "rexplays", "", "!call Will he die in the next 15 minutes?"],
+        [2400, "k0", "oddiefun", "", "call: \"Will he die in the next 15 minutes?\" Type !yes or !no, earlier calls score more"],
         [3300, "k3", "nova", "", "!yes"], [3800, "k2", "kai", "", "!no"], [4300, "k1", "mo", "", "!yes"],
         [5200, "k0", "oddiefun", "", "@nova @mo yes · @kai no → 67% yes"],
-        [8200, "k0", "oddiefun", "", "Result: YES on \"Does he clutch this round?\" Called it: @nova @mo."]] },
-      { app: "tw", where: "Twitch chat", mark: "#mk-twitch", scene: chart, won: 7000, lines: [
-        [600, "k3", "lena", "", "chop city today"],
-        [1500, "k1", "chartgoblin", "", "!call BTC closes this 5m candle green?"],
-        [2400, "k0", "oddiefun", "", "call: \"BTC closes this 5m candle green?\" Type !yes or !no, earlier calls score more"],
+        [8200, "k0", "oddiefun", "", "Result: YES on \"Will he die in the next 15 minutes?\" Called it: @nova @mo."]] },
+      { app: "tw", where: "Twitch chat", mark: "#mk-twitch", clip: "twitch", won: 7000, lines: [
+        [600, "k3", "lena", "", "that timer is not looking good"],
+        [1500, "k1", "voidrunner", "", "!call Does he beat the clock?"],
+        [2400, "k0", "oddiefun", "", "call: \"Does he beat the clock?\" Type !yes or !no, earlier calls score more"],
         [3300, "k2", "tom", "", "!yes"], [3800, "k3", "lena", "", "!no"], [4300, "k1", "ash", "", "!yes"],
         [5200, "k0", "oddiefun", "", "@tom @ash yes · @lena no → 67% yes"],
-        [8200, "k0", "oddiefun", "", "Result: YES on \"BTC closes this 5m candle green?\" Called it: @tom @ash."]] },
-      { app: "xl", where: "X Live chat", mark: "#mk-x", scene: function () { return CARDS; }, won: 7000, lines: [
-        [600, "", "Pia", "@piaplays", "mira never folds lol"],
-        [1500, "", "Table Night", "@tablenight", "!call Can Kai beat Mira?"],
-        [2400, "k0", "Oddie", "@Oddiefun", "call: \"Can Kai beat Mira?\" Type !yes or !no, earlier calls score more"],
+        [8200, "k0", "oddiefun", "", "Result: NO on \"Does he beat the clock?\" Chat voted yes. Called it: @lena."]] },
+      { app: "xl", where: "X Live chat", mark: "#mk-x", clip: "x", won: 7000, lines: [
+        [600, "", "Pia", "@piaplays", "no way he wins this hand"],
+        [1500, "", "Table Night", "@tablenight", "!call Does he win this game?"],
+        [2400, "k0", "Oddie", "@Oddiefun", "call: \"Does he win this game?\" Type !yes or !no, earlier calls score more"],
         [3300, "", "Jules", "@jules", "!yes"], [3800, "", "Pia", "@piaplays", "!no"], [4300, "", "Dex", "@dexdraws", "!no"],
         [5200, "k0", "Oddie", "@Oddiefun", "@jules yes · @piaplays @dexdraws no → 67% no"],
-        [8200, "k0", "Oddie", "@Oddiefun", "Result: NO on \"Can Kai beat Mira?\" Called it: @piaplays @dexdraws."]] },
-      { app: "yt", where: "YouTube live chat", mark: "#mk-youtube", scene: function () { return BR; }, won: 7000, lines: [
-        [600, "", "@sammy", "", "storm's closing fast"],
-        [1500, "", "@luna_plays", "", "!call Does she win this match?"],
-        [2400, "k0", "@Oddie", "", "call: \"Does she win this match?\" Type !yes or !no, earlier calls score more"],
+        [8200, "k0", "Oddie", "@Oddiefun", "Result: NO on \"Does he win this game?\" Called it: @piaplays @dexdraws."]] },
+      { app: "yt", where: "YouTube live chat", mark: "#mk-youtube", clip: "youtube", won: 7000, lines: [
+        [600, "", "@sammy", "", "get to the ring!!"],
+        [1500, "", "@runitback", "", "!call Does he make it out alive?"],
+        [2400, "k0", "@Oddie", "", "call: \"Does he make it out alive?\" Type !yes or !no, earlier calls score more"],
         [3300, "", "@sammy", "", "!yes"], [3800, "", "@raytm", "", "!yes"], [4300, "", "@lu", "", "!no"],
         [5200, "k0", "@Oddie", "", "@sammy @raytm yes · @lu no → 67% yes"],
-        [8200, "k0", "@Oddie", "", "Result: YES on \"Does she win this match?\" Called it: @sammy @raytm."]] },
+        [8200, "k0", "@Oddie", "", "Result: YES on \"Does he make it out alive?\" Called it: @sammy @raytm."]] },
     ];
     var STORY_MS = 11500;
 
@@ -1708,27 +1685,55 @@ html{-webkit-tap-highlight-color:transparent}
       return '<p class="msg kc"><b class="' + l[1] + '">' + esc(l[2]) + "</b>: " + esc(l[4]) + "</p>";
     }
 
-    var cur = 0, timers = [], visible = false;
-    function stop() { timers.forEach(clearTimeout); timers = []; }
+    var cur = 0, timers = [], visible = false, run = 0;
+    function stop() {
+      timers.forEach(clearTimeout); timers = []; run++;
+      for (var k in vids) vids[k].pause();
+    }
     function show(i, finished) {
       stop(); cur = i;
-      var st = STORIES[i];
+      var st = STORIES[i], me = run;
       doors.forEach(function (d) { d.setAttribute("aria-selected", String(Number(d.getAttribute("data-door")) === i)); });
       chat.setAttribute("data-app", st.app);
       src.innerHTML = '<svg class="mk" width="16" height="16" aria-hidden="true"><use href="' + st.mark + '"/></svg> <span class="tale__where">' + st.where + "</span>";
-      sceneEl.innerHTML = st.scene();
-      var sc = sceneEl.firstChild;
+      sceneEl.innerHTML = scene(st, finished);
       if (finished) {
-        sc.classList.add("is-won");
         feed.innerHTML = st.lines.map(function (l) { return msg(st.app, l); }).join("");
         return;
       }
       feed.innerHTML = "";
-      st.lines.forEach(function (l) {
-        timers.push(setTimeout(function () { feed.insertAdjacentHTML("beforeend", msg(st.app, l)); }, l[0]));
-      });
-      timers.push(setTimeout(function () { sc.classList.add("is-won"); }, st.won));
-      timers.push(setTimeout(function () { show((cur + 1) % STORIES.length); }, STORY_MS));
+      var sc = sceneEl.firstChild, img = sc.firstChild, v = lite ? null : clip(st.clip), t0 = 0;
+      // The story starts when its clip does, so the result is on screen when
+      // the story says it is. A clip that will not start does not hold it up:
+      // the story runs over the first frame and the result's frame comes in.
+      function go() {
+        if (t0 || me !== run) return;
+        t0 = Date.now();
+        st.lines.forEach(function (l) {
+          timers.push(setTimeout(function () { feed.insertAdjacentHTML("beforeend", msg(st.app, l)); }, l[0]));
+        });
+        timers.push(setTimeout(function () {
+          sc.classList.add("is-won");
+          if (v && !v.paused && v.currentTime > 1) return;
+          img.src = still(st.clip, true);
+          if (v && v.parentNode) v.parentNode.removeChild(v);
+        }, st.won));
+        timers.push(setTimeout(function () { show((cur + 1) % STORIES.length); }, STORY_MS));
+      }
+      if (!v) { go(); return; }
+      sc.insertBefore(v, img.nextSibling);
+      // A clip that starts late or stalls is put back in step with the story.
+      v.onplaying = function () {
+        if (me !== run) return;
+        if (!t0) { go(); return; }
+        var at = (Date.now() - t0) / 1000;
+        if (at < st.won / 1000 && Math.abs(v.currentTime - at) > 0.3) v.currentTime = at;
+      };
+      try { v.currentTime = 0; } catch (e) { /* not loaded yet: it starts at 0 anyway */ }
+      var p = v.play();
+      if (p && p.catch) p.catch(go);
+      timers.push(setTimeout(go, 2000));
+      clip(STORIES[(i + 1) % STORIES.length].clip);
     }
 
     tale.classList.add("tale--js");
