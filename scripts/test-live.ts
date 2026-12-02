@@ -18,7 +18,7 @@ import {
 } from "../src/live/calls.js";
 import { liveStore, saveChannel, channelStandings, allStandings, recentCalls, sealToken, openToken, houseAccounts, _resetLiveStore } from "../src/store/live.js";
 import { chatFromKick, verifyKickSignature, subscribeToChannel } from "../src/kick/client.js";
-import { kickRouter, kickEngineDeps, _resetKickVoice, withoutLinks, type KickChat, type KickSignIn } from "../src/kick/routes.js";
+import { kickRouter, kickEngineDeps, _resetKickVoice, withoutLinks, kickSymbols, kickPieces, KICK_MAX_SYMBOLS, type KickChat, type KickSignIn } from "../src/kick/routes.js";
 import { setOpsSink, type Alert } from "../src/live/openedMail.js";
 import { openFromChat, MARKET_COPY, type ChatMarketDeps } from "../src/live/claims.js";
 import {
@@ -953,6 +953,59 @@ console.log("\na Kick chat that takes no links (26 Nov, IsaacBeast's: 400 NO_LIN
   check("a line with no link refused all the same is a refusal like any other: benched and mailed once",
     tried.length === 1 && logs.includes("kick voice cannot post here") && alerts.length === 1 && alerts[0].title === "Oddie can't talk in isaacbeast's Kick chat",
     JSON.stringify({ tried, logs, alerts: alerts.map((a) => a.title) }));
+  setOpsSink(null);
+}
+
+console.log("\na Kick line with too many symbols (2 Dec, Levvercetti's !check card: 400 MAX_SPECIAL_CHARS_ERROR)");
+{
+  _resetLiveStore(); _resetKickVoice();
+  const alerts: Alert[] = [];
+  setOpsSink((e) => { if (e.kind === "alert") alerts.push(e); });
+  const logs: string[] = [];
+  await saveChannel({ platform: "kick", channelId: "131980691", slug: "oddiefun", name: "oddiefun", avatar: null,
+    accessToken: "voice-tok", refreshToken: null, tokenExpiresAt: null, active: true });
+  await saveChannel({ platform: "kick", channelId: "132108626", slug: "levvercetti", name: "Levvercetti", avatar: null,
+    accessToken: "lev-tok", refreshToken: null, tokenExpiresAt: null, active: true });
+  // The card Kick refused on 2 Dec, word for word.
+  const card = "$POPCAT (7GCi…W2hr): $0.0281876, down 1.7% in 24h. Market cap $28M. Most traded on Raydium: $469K in the pool, $39K traded in 24h, pool 3 years old. Nobody can mint more or freeze wallets. Top 10 wallets hold 42%. Last hour: 44 buys, 6 sells. Source: CoinGecko";
+  check("Kick counts ASCII symbols only: 25 in the refused card ('…' is not one), 5 in a line it took in IsaacBeast's chat",
+    kickSymbols(card) === 25 && kickSymbols("oddie says NO: ps5 home menu. Think it's wrong? !yes") === 5, String(kickSymbols(card)));
+  const pieces = kickPieces(card);
+  check("the card is cut between its sentences into two pieces, each within the limit, nothing lost or reordered",
+    pieces.length === 2 && pieces.every((p) => kickSymbols(p) <= KICK_MAX_SYMBOLS) && pieces.join(" ") === card
+    && pieces[0].startsWith("$POPCAT (7GCi…W2hr): $0.0281876") && pieces[1].endsWith("Source: CoinGecko"), JSON.stringify(pieces));
+  check("...a line within the limit stays one line", kickPieces("Calls are locked for this one. The next one is yours.").length === 1);
+  const tried: string[] = [];
+  const said: string[] = [];
+  const symbolsError = () => {
+    const e = new Error('kick POST /chat 400 {"data":"MAX_SPECIAL_CHARS_ERROR","message":"Bad Request"}') as Error & { status?: number };
+    e.status = 400; return e;
+  };
+  const chat: KickChat = {
+    bot: async () => { const e = new Error("kick POST /chat 404") as Error & { status?: number }; e.status = 404; throw e; },
+    user: async (_t, ch, text, reply) => {
+      tried.push(text);
+      if (kickSymbols(text) > KICK_MAX_SYMBOLS) throw symbolsError();
+      said.push(`${ch}:${text}:${reply ?? "-"}`);
+    },
+  };
+  const deps = kickEngineDeps({ appBaseUrl: "https://app.oddie.fun", log: (l) => { logs.push(l); }, voice: "oddiefun" }, chat);
+  await deps.say("kick", "132108626", card, "msg-check");
+  check("a line Kick refuses for its symbols is said in its pieces, from oddie's account, the reply on the first",
+    said.join(" | ") === `132108626:${pieces[0]}:msg-check | 132108626:${pieces[1]}:-`, said.join(" | "));
+  check("...the refused line is not sent again as it is (not as a plain line either)", tried.filter((t) => t === card).length === 1, String(tried.length));
+  check("...nobody is mailed and the chat is not benched",
+    alerts.length === 0 && !logs.includes("kick voice cannot post here") && logs.includes("kick line has too many symbols, oddie says it in pieces"), logs.join(" | "));
+  said.length = 0;
+  await deps.say("kick", "132108626", "Calls are locked for this one. The next one is yours.");
+  check("...so the next line goes out at once", said.join(" | ") === "132108626:Calls are locked for this one. The next one is yours.:-", said.join(" | "));
+  said.length = 0; logs.length = 0;
+  const oneSentence = "$A $B $C $D $E $F $G $H $I $J $K $L $M $N $O $P $Q $R $S $T $U $V";
+  await deps.say("kick", "132108626", oneSentence);
+  await deps.say("kick", "132108626", "after it");
+  check("a single sentence over the limit is not said, and still nobody is mailed or benched",
+    said.join(" | ") === "132108626:after it:-" && alerts.length === 0 && !logs.includes("kick voice cannot post here")
+    && logs.includes("kick line not said, too many symbols for Kick even in pieces"), JSON.stringify({ said, logs }));
   setOpsSink(null);
 }
 

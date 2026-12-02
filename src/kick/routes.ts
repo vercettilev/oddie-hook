@@ -119,13 +119,14 @@ const botCannotPost = new Set<string>();
  * may not reach an older line: live on 1 Nov a market's result, said as a
  * reply to the line that opened it, was refused there from both accounts and
  * never reached the chat (src/twitch/routes.ts). A refusal of the line itself
- * goes to the caller, as before.
+ * goes to the caller, as before: a line with too many symbols is refused for
+ * its words, not for being a reply, so it is not sent again as it is.
  */
 async function replyOrAlone(send: (replyTo?: string) => Promise<void>, replyTo?: string, refused?: (status: number) => void): Promise<void> {
   try { await send(replyTo); }
   catch (e) {
     const st = (e as { status?: number }).status;
-    if (!replyTo || (st !== 400 && st !== 422)) throw e;
+    if (!replyTo || (st !== 400 && st !== 422) || symbolsRefused(e)) throw e;
     refused?.(st);
     await send();
   }
@@ -183,6 +184,39 @@ const linkRefused = (e: unknown): boolean =>
 export function withoutLinks(text: string): string {
   return text.replace(/(?:\.\s*|\s+)(?:Standings|Card):\s*\S+/g, "").replace(/\s*https?:\/\/\S+/g, "").trim();
 }
+/**
+ * A LINE WITH TOO MANY SYMBOLS FOR KICK (2 Dec, Levvercetti's). Kick counts the
+ * ASCII symbols in a line (every character below 128 that is not a letter, a
+ * digit or a space: $ . , : % ( ) and the rest) and refuses a line with too
+ * many as 400 {"data":"MAX_SPECIAL_CHARS_ERROR"}. Measured: a result line with
+ * 20 went out in IsaacBeast's chat on 30 Nov; the !check card for $POPCAT, with
+ * 25, was refused on 2 Dec, and the voice was then benched in that chat and the
+ * operator mailed to follow the channel, though nothing was wrong with the
+ * chat. Such a line is said again cut between its sentences, in order, each
+ * piece within KICK_MAX_SYMBOLS; the chat is not benched and nobody is mailed,
+ * because the line was the trouble, not the chat.
+ */
+export const KICK_MAX_SYMBOLS = 20;
+const symbolsRefused = (e: unknown): boolean =>
+  (e as { status?: number }).status === 400 && /MAX_SPECIAL_CHARS_ERROR/.test((e as Error)?.message ?? "");
+/** The symbols Kick counts in a line: ASCII characters that are not letters, digits or spaces. */
+export function kickSymbols(text: string): number {
+  let n = 0;
+  for (const c of text) if (c.charCodeAt(0) < 128 && !/[A-Za-z0-9 ]/.test(c)) n++;
+  return n;
+}
+/** A line cut between its sentences into as few pieces as keep each within `max` symbols and 500 characters, in order. A sentence over the limit on its own stays whole. */
+export function kickPieces(text: string, max = KICK_MAX_SYMBOLS): string[] {
+  const out: string[] = [];
+  let cur = "";
+  for (const s of text.split(/(?<=[.?!])\s+/)) {
+    const next = cur ? `${cur} ${s}` : s;
+    if (cur && (kickSymbols(next) > max || next.length > 500)) { out.push(cur); cur = s; }
+    else cur = next;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
 /** Test seam: forget the chats that refused the voice, a lost sign-in, and the mails about them. */
 export function _resetKickVoice(): void {
   voiceCannotPost.clear(); voiceSignedOutAt = null; voiceAlertAt = 0; chatAlertAt.clear(); voiceMissingAlertAt = 0; noLinks.clear();
@@ -194,8 +228,9 @@ const voiceSlugFrom = (d: { voice?: string }): string =>
 interface VoiceTry {
   said: boolean;
   /** off: no voice set. missing: not connected. resting: refused in this chat a moment ago.
-   *  signed-out: Kick took its sign-in away. slow: Kick said "not now". refused: this chat will not take it. */
-  why?: "off" | "missing" | "resting" | "signed-out" | "slow" | "refused";
+   *  signed-out: Kick took its sign-in away. slow: Kick said "not now". refused: this chat will not take it.
+   *  symbols: Kick will not take this line, even cut into pieces, for its symbols; the chat is fine. */
+  why?: "off" | "missing" | "resting" | "signed-out" | "slow" | "refused" | "symbols";
   err?: string;
 }
 
@@ -226,28 +261,38 @@ export function kickEngineDeps(d: Pick<KickRouteDeps, "appBaseUrl" | "log" | "ma
     // A store that does not answer is an outage, said as one, never a voice that is not there.
     const voice = await channelBySlug("kick", voiceSlug);
     if (!voice?.active || !voice.accessToken) return { said: false, why: "missing" };
-    let line = noLinks.has(channelId) ? withoutLinks(text) : text;
-    const send = async (force: boolean) => {
+    const line = noLinks.has(channelId) ? withoutLinks(text) : text;
+    const send = async (force: boolean, words: string, reply?: string) => {
       const token = await tokenFor(voice, force);
-      await replyOrAlone((r) => patiently(() => chat.user(token, channelId, line, r)), replyTo);
+      await replyOrAlone((r) => patiently(() => chat.user(token, channelId, words, r)), reply);
     };
     const st = (e: unknown) => (e as { status?: number }).status;
     // An expired token says 401: refresh once and say it again, reply and all.
-    const sendRefreshed = async () => {
-      try { await send(false); }
+    const sendRefreshed = async (words: string, reply?: string) => {
+      try { await send(false, words, reply); }
       catch (e) {
         if (st(e) !== 401) throw e;
-        await send(true);
+        await send(true, words, reply);
+      }
+    };
+    // A chat that takes no links: these words again without them, and every line after.
+    const sayLine = async (words: string, reply?: string) => {
+      try { await sendRefreshed(words, reply); }
+      catch (e) {
+        if (!linkRefused(e) || withoutLinks(words) === words) throw e;
+        noLinks.add(channelId);
+        d.log("kick chat takes no links, oddie says it without them", { channel: channelId });
+        await sendRefreshed(withoutLinks(words), reply);
       }
     };
     try {
-      try { await sendRefreshed(); }
+      try { await sayLine(line, replyTo); }
       catch (e) {
-        if (!linkRefused(e) || withoutLinks(line) === line) throw e;
-        noLinks.add(channelId);
-        line = withoutLinks(line);
-        d.log("kick chat takes no links, oddie says it without them", { channel: channelId });
-        await sendRefreshed();
+        // Too many symbols for Kick: the same words in pieces it takes, the reply on the first.
+        const pieces = symbolsRefused(e) ? kickPieces(noLinks.has(channelId) ? withoutLinks(line) : line) : [];
+        if (pieces.length < 2) throw e;
+        d.log("kick line has too many symbols, oddie says it in pieces", { channel: channelId, pieces: pieces.length });
+        for (const [i, p] of pieces.entries()) await sayLine(p, i === 0 ? replyTo : undefined);
       }
       voiceCannotPost.delete(channelId);
       voiceSignedOutAt = null;
@@ -272,6 +317,10 @@ export function kickEngineDeps(d: Pick<KickRouteDeps, "appBaseUrl" | "log" | "ma
       if (notNow(st(e))) {
         d.log("kick voice slowed down", { channel: channelId, voice: voiceSlug, status: st(e) ?? null, err });
         return { said: false, why: "slow", err };
+      }
+      if (symbolsRefused(e)) {
+        d.log("kick line not said, too many symbols for Kick even in pieces", { channel: channelId, voice: voiceSlug, err });
+        return { said: false, why: "symbols", err };
       }
       voiceCannotPost.set(channelId, Date.now());
       d.log("kick voice cannot post here", { channel: channelId, voice: voiceSlug, status: st(e) ?? null, err });
@@ -303,7 +352,8 @@ export function kickEngineDeps(d: Pick<KickRouteDeps, "appBaseUrl" | "log" | "ma
     const ch = await channelById("kick", channelId);
     if (!ch?.active) return;
     const v = await sayAsVoice(channelId, text, replyTo);
-    if (v.said) return;
+    // Words Kick will not take are no reason to try another account or to mail anybody.
+    if (v.said || v.why === "symbols") return;
     const send = async (force: boolean) => sayAsBot(await tokenFor(ch, force), channelId, noLinks.has(channelId) ? withoutLinks(text) : text, replyTo);
     let said: boolean;
     try { said = await send(false); }
