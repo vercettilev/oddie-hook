@@ -226,6 +226,9 @@ export function kickPlain(text: string): string {
     .replace(/\$(\d+(?:[.,]\d+)*[KMBT]?)/g, "$1 USD")
     .replace(/\$([A-Za-z][A-Za-z0-9]*)/g, "$1")
     .replace(/(\d)\s?%/g, "$1 percent")
+    // A bracket that ends a sentence becomes a comma ("now (CoinGecko)." reads "now, CoinGecko."); one inside a
+    // sentence just goes ("$PENGU (2zMM…uauv) close" reads "PENGU 2zMM..uauv close"); no comma after a link.
+    .replace(/(\S)\s+\(([^()]*)\)(?=\s*(?:[.!?]|$))/g, (_, before: string, inner: string) => `${before}${before === "\u0000" ? "" : ","} ${inner}`)
     .replace(/[()]/g, "")
     .replace(/ {2,}/g, " ")
     .replace(/\u0000(\d+)\u0000/g, (_, i: string) => links[Number(i)]);

@@ -978,6 +978,9 @@ console.log("\na Kick line with too many symbols (2 Dec, Levvercetti's !check ca
     plainCard === "POPCAT 7GCi..W2hr: 0.0281876 USD, down 1.7 percent in 24h. Market cap 28M USD. Most traded on Raydium: 469K USD in the pool, 39K USD traded in 24h, pool 3 years old. Nobody can mint more or freeze wallets. Top 10 wallets hold 42 percent. Last hour: 44 buys, 6 sells. Source: CoinGecko",
     plainCard);
   check("...links stay as they are", kickPlain("Card: https://app.oddie.fun/m/x-1?a=$5&b=(2)%") === "Card: https://app.oddie.fun/m/x-1?a=$5&b=(2)%");
+  check("...a bracket that ends a sentence becomes a comma, as said in Levvercetti's chat on 2 Dec",
+    kickPlain("$PENGU is 2zMM…uauv on Solana, $0.00446071 now (CoinGecko).") === "PENGU is 2zMM..uauv on Solana, 0.00446071 USD now, CoinGecko.",
+    kickPlain("$PENGU is 2zMM…uauv on Solana, $0.00446071 now (CoinGecko)."));
   const pieces = kickPieces(plainCard);
   check("the plain card cut into pieces of at most 10 symbols, nothing lost or reordered",
     pieces.length >= 2 && pieces.every((p) => kickSymbols(p) <= KICK_MAX_SYMBOLS) && pieces.join(" ") === plainCard, JSON.stringify(pieces));
