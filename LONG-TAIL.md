@@ -26,9 +26,11 @@ had to settle every one by hand.
    that trades too thin to be fair (one wallet could move it). The token's address
    is written into the call, so the call stays about that token until its result,
    across restarts.
-3. **Settled off the token's own pool.** Candles come from the token's most traded
-   Solana pool through CoinGecko: minutes, hours and days, and seconds at the
-   edges of a window with a paid key. A candle opens where the one before it
+3. **Settled off the token's own pool.** Candles come through CoinGecko from the
+   Solana pool where the token trades most often, among the pools that carry a
+   real share of its dollars (a candle only moves when its pool trades, and a
+   memecoin's trades are spread over many pools): minutes, hours and days, and
+   seconds at the edges of a window with a paid key. A candle opens where the one before it
    closed, as every chart draws it. A result is read once CoinGecko's index has
    passed its moment: oddie reads the index's clock off a pool that trades every
    second, because a quiet memecoin pool's candles cannot say whether a minute is
@@ -52,10 +54,11 @@ token pinned to it, its price source, `!check`).
 
 | Endpoint | What oddie does with it |
 | --- | --- |
-| `GET /onchain/search/pools` (`network=solana`, `include=base_token,quote_token,dex`) | Which token a cashtag means: grouped by token, ranked by 24h volume, CoinGecko listing as the tie-breaker |
-| `GET /onchain/networks/solana/tokens/{address}` (`include=top_pools`) | A token named by its address: price, market cap, its most traded pool |
+| `GET /onchain/search/pools` (`network=solana`, `include=base_token,quote_token,dex`) | Which token a cashtag means (grouped by token, ranked by 24h volume, CoinGecko listing as the tie-breaker), and which of its pools trades most often |
+| `GET /onchain/networks/solana/tokens/{address}` (`include=top_pools`) | A token named by its address: price, market cap, the pool to read it from |
 | `GET /onchain/networks/solana/tokens/{address}/info` | `!check`: mint and freeze authority, honeypot flag, the top 10 wallets' share |
 | `GET /onchain/networks/solana/pools/{pool}/ohlcv/{second,minute,hour,day}` (`token={address}`, `include_empty_intervals=true`) | Every result: a candle's open and close, a window's high and low, the price at a moment, the all-time high before a call |
+| `GET /onchain/networks/solana/pools/{pool}/trades` | Whether a pool's numbers are all in: a trade after the moment a result is about |
 
 With `COINGECKO_API_KEY` oddie reads `pro-api.coingecko.com` (header
 `x-cg-pro-api-key`, never in a URL or a log). With `COINGECKO_DEMO_API_KEY` it reads
@@ -118,8 +121,8 @@ Tests, offline, with a fake API: `npm run test-long-tail`. The whole suite:
 
 ## Limits
 
-- oddie settles a token only if its most traded pool did at least $10K in 24h
-  and holds at least $10K (`LONGTAIL_MIN_VOLUME_USD`, `LONGTAIL_MIN_RESERVE_USD`).
+- oddie settles a token only if the pool it is read from did at least $10K in
+  24h and holds at least $10K (`LONGTAIL_MIN_VOLUME_USD`, `LONGTAIL_MIN_RESERVE_USD`).
   Below that a cashtag call still opens and a mod settles it; a typed address
   does not open.
 - A cashtag oddie cannot tell apart from a twin is left to the mods too; with the
@@ -127,3 +130,5 @@ Tests, offline, with a fake API: `npm run test-long-tail`. The whole suite:
 - Market cap questions ("will it hit 10m mc?") are not read yet: ask with a price.
 - Without a paid key there are no second candles, so the edges of a window are
   read to the minute.
+- A memecoin pool can go a minute without a trade, and its 1m candle then
+  stands still (neither green nor red). Calls on 5m candles and longer say more.

@@ -173,21 +173,32 @@ export function cardLine(f: Extract<Found, { pin: TokenPin }>, s: TokenSafety | 
 
 /* --------------------------------------------------------------- find -- */
 
+/* WHICH OF A TOKEN'S POOLS ITS PRICE IS READ FROM. A candle moves only when its
+   pool trades, and a memecoin's trades are spread over many pools: on 2 Dec at
+   08:04 UTC PENGU's biggest pool by dollars (HumidiFi, $189K a day, 1,258 trades)
+   had no trade at all, so its 1m candle stood still and the call read NO, while
+   ZeroFi ($181K, 1,817 trades) traded and closed green. So among the pools that
+   carry a real share of the token's dollars (POOL_VOLUME_SHARE of its biggest,
+   which keeps a pool of bot dust out), the one that trades most often is read. */
+const POOL_VOLUME_SHARE = 0.25;
+export function pricePool(pools: Pool[]): Pool | null {
+  const top = Math.max(0, ...pools.map((p) => p.volumeH24));
+  const real = pools.filter((p) => p.volumeH24 >= POOL_VOLUME_SHARE * top);
+  return real.sort((a, b) => (b.txH24 ?? 0) - (a.txH24 ?? 0) || b.volumeH24 - a.volumeH24)[0] ?? null;
+}
+
 /** The token a cashtag means among the pools a search returned, by what trades. */
 export function chooseToken(ticker: string, res: { pools: Pool[]; tokens: Map<string, TokenMeta> }):
   { ok: true; meta: TokenMeta; pool: Pool } | { ok: false; why: "none" | "many"; mints?: string[] } {
   const want = ticker.replace(/^\$/, "").toLowerCase();
-  const byMint = new Map<string, { meta: TokenMeta; volume: number; pool: Pool }>();
+  const byMint = new Map<string, { meta: TokenMeta; volume: number; pools: Pool[] }>();
   for (const p of res.pools) {
     for (const mint of [p.baseMint, p.quoteMint]) {
       const meta = res.tokens.get(mint);
       if (!meta || meta.symbol.trim().toLowerCase() !== want) continue;
       const seen = byMint.get(mint);
-      if (!seen) byMint.set(mint, { meta, volume: p.volumeH24, pool: p });
-      else {
-        seen.volume += p.volumeH24;
-        if (p.volumeH24 > seen.pool.volumeH24) seen.pool = p;
-      }
+      if (!seen) byMint.set(mint, { meta, volume: p.volumeH24, pools: [p] });
+      else { seen.volume += p.volumeH24; seen.pools.push(p); }
     }
   }
   const ranked = [...byMint.values()].sort((a, b) => b.volume - a.volume);
@@ -195,7 +206,7 @@ export function chooseToken(ticker: string, res: { pools: Pool[]; tokens: Map<st
   if (!top) return { ok: false, why: "none" };
   const listedOverUnlisted = !!top.meta.coingeckoId && !next?.meta.coingeckoId;
   if (next && next.volume >= AMBIGUOUS_SHARE * top.volume && !listedOverUnlisted) return { ok: false, why: "many", mints: [top.meta.mint, next.meta.mint] };
-  return { ok: true, meta: top.meta, pool: top.pool };
+  return { ok: true, meta: top.meta, pool: pricePool(top.pools)! };
 }
 
 /** The token's price in a pool, whichever side of it the token is on. */
@@ -439,12 +450,12 @@ export function tokenDesk(api: OnchainApi = coingeckoOnchain, store: PinStore = 
         let pools = (t?.pools ?? []).filter((p) => p.baseMint === asset || p.quoteMint === asset);
         // A token answered without its pools: the search knows them by the address too.
         if (t && !pools.length) pools = (await api.searchPools(asset)).pools.filter((p) => p.baseMint === asset || p.quoteMint === asset);
-        pools.sort((a, b) => b.volumeH24 - a.volumeH24);
-        if (!t || !pools.length) f = { ok: false, why: "none", asked: asset };
+        const pool = pricePool(pools);
+        if (!t || !pool) f = { ok: false, why: "none", asked: asset };
         else {
-          const pin = pinOfPool(t, pools[0]);
+          const pin = pinOfPool(t, pool);
           if (t.priceUsd !== null) pin.priceUsd = t.priceUsd;
-          f = graded(pin, pools[0], t.marketCapUsd, t.fdvUsd, asset);
+          f = graded(pin, pool, t.marketCapUsd, t.fdvUsd, asset);
         }
       }
     } catch {

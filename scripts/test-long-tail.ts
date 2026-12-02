@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { cashtagIn, parsePriceCall, priceText, readPriceCall, shortMints, withCoin, withMint, type PriceCall, type PriceSource } from "../src/live/priceCall.js";
-import { chooseToken, checkAsset, tokenDesk, cardLine, onchainPrices, refusalLine, tokenName, LONG_TAIL_COPY, ONCHAIN_SETTLE_LAG_MS, QUIET_CAP_MS, type PinStore, type TokenPin } from "../src/live/longTail.js";
+import { chooseToken, checkAsset, pricePool, tokenDesk, cardLine, onchainPrices, refusalLine, tokenName, LONG_TAIL_COPY, ONCHAIN_SETTLE_LAG_MS, QUIET_CAP_MS, type PinStore, type TokenPin } from "../src/live/longTail.js";
 import { NotServed, type OCandle, type OnchainApi, type Pool, type TokenMeta, type TokenSafety, type Timeframe } from "../src/price/coingecko.js";
 import { handleChat, lockDue, _forgetWaits, _resetLive, type ChatMessage, type LiveDeps } from "../src/live/calls.js";
 import { liveStore, _resetLiveStore } from "../src/store/live.js";
@@ -52,7 +52,7 @@ eq(checkAsset("??? anything"), null, "...and nothing else");
 
 const pool = (address: string, base: string, quote: string, volumeH24: number, reserveUsd: number, extra: Partial<Pool> = {}): Pool => ({
   address, name: "", dex: "raydium", baseMint: base, quoteMint: quote, reserveUsd, volumeH24, createdAt: Date.parse("2023-12-12T22:00:11Z"),
-  changeH24: -4.1, buysH1: 61, sellsH1: 49, baseFdvUsd: 28_400_000, baseMarketCapUsd: 28_400_000, basePriceUsd: 0.0285, quotePriceUsd: 140, ...extra,
+  changeH24: -4.1, buysH1: 61, sellsH1: 49, txH24: null, baseFdvUsd: 28_400_000, baseMarketCapUsd: 28_400_000, basePriceUsd: 0.0285, quotePriceUsd: 140, ...extra,
 });
 const meta = (mint: string, symbol: string, coingeckoId: string | null): TokenMeta => ({ mint, symbol, name: symbol, coingeckoId });
 
@@ -81,6 +81,15 @@ ok(!twin.ok && twin.why === "many", "two tokens trading alike under one ticker a
 const listedTwin = chooseToken("$TWIN", { ...twins, tokens: new Map([...twins.tokens, [TWIN_A, meta(TWIN_A, "TWIN", "twin")]]) });
 ok(listedTwin.ok && listedTwin.meta.mint === TWIN_A, "...unless one is listed on CoinGecko and the other is not");
 ok(!chooseToken("$NOPE", popcatSearch).ok, "a ticker nothing trades under is no token");
+// PENGU on 2 Dec, 08:04 UTC: the biggest pool by dollars did not trade that minute; the one that trades most often did.
+const penguPools = [
+  pool("Humidifi", TWIN_A, USDC, 189_227, 900_000, { txH24: 1_258 }),
+  pool("Zerofi", TWIN_A, USDC, 181_028, 700_000, { txH24: 1_817 }),
+  pool("Orca", TWIN_A, SOL, 62_047, 300_000, { txH24: 674 }),
+  pool("BotDust", TWIN_A, SOL, 900, 12_000, { txH24: 40_000 }),
+];
+eq(pricePool(penguPools)?.address, "Zerofi", "a token's price is read where it trades most often, among the pools that carry its dollars");
+eq(pricePool([pool("A", TWIN_A, SOL, 50_000, 100_000), pool("B", TWIN_A, SOL, 80_000, 100_000)])?.address, "B", "...and by dollars when nothing says how often");
 
 /* -------------------------------------------------------- fake source -- */
 

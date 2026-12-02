@@ -94,6 +94,8 @@ export interface Pool {
   changeH24: number | null;
   buysH1: number | null;
   sellsH1: number | null;
+  /** Buys and sells in 24h: how often the pool trades, which decides how often its candles move. */
+  txH24: number | null;
   baseFdvUsd: number | null;
   baseMarketCapUsd: number | null;
   basePriceUsd: number | null;
@@ -156,6 +158,7 @@ function poolOf(p: any): Pool | null {
     changeH24: num(a?.price_change_percentage?.h24),
     buysH1: num(a?.transactions?.h1?.buys),
     sellsH1: num(a?.transactions?.h1?.sells),
+    txH24: (() => { const b = num(a?.transactions?.h24?.buys), x = num(a?.transactions?.h24?.sells); return b === null && x === null ? null : (b ?? 0) + (x ?? 0); })(),
     baseFdvUsd: num(a.fdv_usd),
     baseMarketCapUsd: num(a.market_cap_usd),
     basePriceUsd: num(a.base_token_price_usd),
