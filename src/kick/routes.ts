@@ -176,14 +176,25 @@ let voiceMissingAlertAt = 0;
  * is said again without its links instead, and every line in that chat from
  * then on goes out without them. A line with no link refused all the same is
  * a refusal like any other.
+ *
+ * A MARKET'S LINE WITHOUT ITS LINK still says where to take a side (2 Dec,
+ * Levvercetti's chat): stripped bare it read 'Market open: "..." Take YES or
+ * NO: Levvercetti earns 2% of the pool', and nobody in that chat could tell
+ * where the market was. It now reads "Take YES or NO on <channel>'s page on
+ * Oddie", the way the line on X Live does, which takes no links at all.
  */
 const noLinks = new Set<string>();
 const linkRefused = (e: unknown): boolean =>
   (e as { status?: number }).status === 400 && /NO_LINKS_ERROR/.test((e as Error)?.message ?? "");
-/** A line without its links: the page after "Standings:" or "Card:", and any other address. */
-export function withoutLinks(text: string): string {
-  return text.replace(/(?:\.\s*|\s+)(?:Standings|Card):\s*\S+/g, "").replace(/\s*https?:\/\/\S+/g, "").trim();
+/** A line without its links: a market's page becomes `where` ("Take YES or NO on <where>"), the page
+ *  after "Standings:" or "Card:" goes, and so does any other address. */
+export function withoutLinks(text: string, where = "Oddie"): string {
+  return text.replace(/Take YES or NO:\s*https?:\/\/\S+/g, `Take YES or NO on ${where}`)
+    .replace(/(?:\.\s*|\s+)(?:Standings|Card):\s*\S+/g, "").replace(/\s*https?:\/\/\S+/g, "").trim();
 }
+/** Where a market lives, said without a link: the channel's page on Oddie. */
+const pageOf = (ch: { name?: string | null; slug: string } | null | undefined): string =>
+  ch ? `${ch.name || ch.slug}'s page on Oddie` : "Oddie";
 /**
  * A LINE KICK REFUSES FOR ITS SYMBOLS (2 Dec, Levvercetti's). Kick answers
  * 400 {"data":"MAX_SPECIAL_CHARS_ERROR"} to a line with too many symbols, and
@@ -290,7 +301,7 @@ export function kickEngineDeps(d: Pick<KickRouteDeps, "appBaseUrl" | "log" | "ma
   };
   const voiceSlug = voiceSlugFrom(d);
   /** oddie's own account says it in a streamer's chat, or says why it did not. */
-  const sayAsVoice = async (channelId: string, text: string, replyTo?: string): Promise<VoiceTry> => {
+  const sayAsVoice = async (channelId: string, text: string, replyTo?: string, where?: string): Promise<VoiceTry> => {
     if (!voiceSlug) return { said: false, why: "off" };
     if (voiceSignedOutAt !== null && Date.now() - voiceSignedOutAt < VOICE_RETRY_MS) return { said: false, why: "signed-out" };
     const failedAt = voiceCannotPost.get(channelId);
@@ -298,7 +309,8 @@ export function kickEngineDeps(d: Pick<KickRouteDeps, "appBaseUrl" | "log" | "ma
     // A store that does not answer is an outage, said as one, never a voice that is not there.
     const voice = await channelBySlug("kick", voiceSlug);
     if (!voice?.active || !voice.accessToken) return { said: false, why: "missing" };
-    const line = noLinks.has(channelId) ? withoutLinks(text) : text;
+    const bare = (words: string) => withoutLinks(words, where);
+    const line = noLinks.has(channelId) ? bare(text) : text;
     const send = async (force: boolean, words: string, reply?: string) => {
       const token = await tokenFor(voice, force);
       await replyOrAlone((r) => patiently(() => chat.user(token, channelId, words, r)), reply);
@@ -316,10 +328,10 @@ export function kickEngineDeps(d: Pick<KickRouteDeps, "appBaseUrl" | "log" | "ma
     const sayLine = async (words: string, reply?: string) => {
       try { await sendRefreshed(words, reply); }
       catch (e) {
-        if (!linkRefused(e) || withoutLinks(words) === words) throw e;
+        if (!linkRefused(e) || bare(words) === words) throw e;
         noLinks.add(channelId);
         d.log("kick chat takes no links, oddie says it without them", { channel: channelId });
-        await sendRefreshed(withoutLinks(words), reply);
+        await sendRefreshed(bare(words), reply);
       }
     };
     try {
@@ -327,7 +339,7 @@ export function kickEngineDeps(d: Pick<KickRouteDeps, "appBaseUrl" | "log" | "ma
       catch (e) {
         if (!symbolsRefused(e)) throw e;
         // Too many symbols for Kick: the same words plainer; refused again, plainer in pieces, the reply on the first.
-        const plain = kickPlain(noLinks.has(channelId) ? withoutLinks(line) : line);
+        const plain = kickPlain(noLinks.has(channelId) ? bare(line) : line);
         let refused: unknown = e;
         if (plain !== line) {
           try { await sayLine(plain, replyTo); refused = null; d.log("kick line has too many symbols, oddie says it plainer", { channel: channelId }); }
@@ -398,10 +410,11 @@ export function kickEngineDeps(d: Pick<KickRouteDeps, "appBaseUrl" | "log" | "ma
   const say = (_p: Platform, channelId: string, text: string, replyTo?: string): Promise<void> => paced(`kick:${channelId}`, async () => {
     const ch = await channelById("kick", channelId);
     if (!ch?.active) return;
-    const v = await sayAsVoice(channelId, text, replyTo);
+    const where = pageOf(ch);
+    const v = await sayAsVoice(channelId, text, replyTo, where);
     // Words Kick will not take are no reason to try another account or to mail anybody.
     if (v.said || v.why === "symbols") return;
-    const send = async (force: boolean) => sayAsBot(await tokenFor(ch, force), channelId, noLinks.has(channelId) ? withoutLinks(text) : text, replyTo);
+    const send = async (force: boolean) => sayAsBot(await tokenFor(ch, force), channelId, noLinks.has(channelId) ? withoutLinks(text, where) : text, replyTo);
     let said: boolean;
     try { said = await send(false); }
     catch (e) {

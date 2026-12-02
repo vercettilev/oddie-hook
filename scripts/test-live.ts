@@ -925,6 +925,11 @@ console.log("\na Kick chat that takes no links (26 Nov, IsaacBeast's: 400 NO_LIN
     && withoutLinks(LIVE_COPY.settled("q?", "yes", 1, 2, 0, "https://app.oddie.fun/live/kick/x/call/9", ["a"])) === 'Result: YES on "q?" Called it: @a',
     withoutLinks(result));
   check("...and a line with no link is left as it is", withoutLinks("Calls are locked for this one. The next one is yours.") === "Calls are locked for this one. The next one is yours.");
+  const marketLine = MARKET_COPY.opened("PENGU above $0.004445?", "https://app.oddie.fun/m/will-pengu-be-above-0004445-at-e3c427", "Levvercetti");
+  check("a market's line without its link still says where to take a side (2 Dec, Levvercetti's chat)",
+    withoutLinks(marketLine, "Levvercetti's page on Oddie") === `Market open: "PENGU above $0.004445?" Take YES or NO on Levvercetti's page on Oddie (Levvercetti earns 2% of the pool)`
+    && withoutLinks(marketLine) === `Market open: "PENGU above $0.004445?" Take YES or NO on Oddie (Levvercetti earns 2% of the pool)`,
+    withoutLinks(marketLine, "Levvercetti's page on Oddie"));
   const tried: string[] = [];
   const noLinksError = () => {
     const e = new Error('kick POST /chat 400 {"data":"NO_LINKS_ERROR","message":"Bad Request"}') as Error & { status?: number };
@@ -948,6 +953,11 @@ console.log("\na Kick chat that takes no links (26 Nov, IsaacBeast's: 400 NO_LIN
   tried.length = 0;
   await deps.say("kick", "903", result);
   check("...while a chat that takes links still gets the card", tried.join(" | ") === `903:${result}`, tried.join(" | "));
+  tried.length = 0;
+  const isaacMarket = MARKET_COPY.opened("q?", "https://app.oddie.fun/m/q-1", "isaacbeast");
+  await deps.say("kick", "72486", isaacMarket);
+  check("...and a market's line in a chat without links names the channel's page on Oddie instead",
+    tried.join(" | ") === `72486:Market open: "q?" Take YES or NO on isaacbeast's page on Oddie (isaacbeast earns 2% of the pool)`, tried.join(" | "));
   tried.length = 0; logs.length = 0; blockAll = true;
   await deps.say("kick", "72486", "Calls are locked for this one. The next one is yours.");
   check("a line with no link refused all the same is a refusal like any other: benched and mailed once",
