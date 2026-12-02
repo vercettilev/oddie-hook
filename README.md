@@ -27,6 +27,8 @@ settles it off the token's own pool candles from the CoinGecko API, and
 `!check <token>` gives anybody a token's card in plain words. What changed, how
 CoinGecko and Solana are used, and a terminal demo: [LONG-TAIL.md](LONG-TAIL.md).
 
+![A live Twitch call oddie settled off CoinGecko on 2 Dec 2026: will $PENGU close the next 5m candle green? NO, the candle opened 0.00446013 and closed 0.00445984](docs/long-tail/call-card.png)
+
 ## It has run end to end, unattended
 
 On 15 September 2026 a tag landed at `13:17:08.818Z` and the market was live and

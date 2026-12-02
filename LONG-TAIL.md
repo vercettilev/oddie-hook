@@ -50,6 +50,17 @@ The new code: [`src/price/coingecko.ts`](src/price/coingecko.ts),
 [`src/live/calls.ts`](src/live/calls.ts) (the lookup before a call opens, the
 token pinned to it, its price source, `!check`).
 
+## What it looks like
+
+A live call in a Twitch chat on 2 Dec 2026: the chat called PENGU's next 5m
+candle, and oddie read it off PENGU's busiest pool through CoinGecko and settled
+it by itself. The card it made, and the call's page with CoinGecko's credit
+under the card ([the page](https://app.oddie.fun/live/twitch/levvercetti/call/63)):
+
+![The call's card: will $PENGU (2zMM…uauv) close the next 5m candle green? NO. $PENGU 5m candle opened 0.00446013, closed 0.00445984 on CoinGecko.](docs/long-tail/call-card.png)
+
+![The call's page on app.oddie.fun, with "Price data by CoinGecko" under the card](docs/long-tail/call-page.jpg)
+
 ## How the CoinGecko API is used
 
 | Endpoint | What oddie does with it |
