@@ -24,6 +24,7 @@
 import { recordScreenSpend, type Usage } from "./screenBudget.js";
 import { authHeaders, inferenceEnabled, messagesUrl, MODEL } from "../inference.js";
 import type { Platform } from "../live/calls.js";
+import type { Alive } from "../live/oddieRecord.js";
 import { decodeFrame, ffmpegPath, FRAME_MODEL, FRAME_WIDTH } from "./frames.js";
 
 /** What one picture says about one call's question. */
@@ -55,6 +56,9 @@ export interface ScreenSource {
    *  names one. Null when the reader gave no yes or no. Absent: oddie makes
    *  no call of its own. */
   pick?(jpeg: Buffer, question: string, streamer: string, game: string | null): Promise<ScreenPick | null>;
+  /** CS2's players alive in the same picture, ours first, asked beside `pick` on the round's
+   *  question only (src/games/practiceSource.ts readAlive). Null when not read. Absent: never read. */
+  alive?(jpeg: Buffer): Promise<Alive | null>;
   /** The picture made smaller to be kept as a moment (src/live/screenCalls.ts), or null when it
    *  cannot be. Absent: kept as it was taken. */
   shrink?(jpeg: Buffer): Promise<Buffer | null>;
@@ -697,14 +701,15 @@ async function getPicture(url: string): Promise<{ status: number; jpeg: Buffer |
  * is never looked at. `near`: the frames beside a picture, where one was taken
  * from a stream.
  */
-export function screenSource(pictures: Partial<Record<Platform, (channelId: string) => Promise<Buffer | null>>>, near?: (jpeg: Buffer) => Promise<Buffer[]>): { source: ScreenSource | null; why: string } {
+export function screenSource(pictures: Partial<Record<Platform, (channelId: string) => Promise<Buffer | null>>>, near?: (jpeg: Buffer) => Promise<Buffer[]>,
+  alive?: (jpeg: Buffer) => Promise<Alive | null>): { source: ScreenSource | null; why: string } {
   if (/^(off|0|false|no)$/i.test(process.env.SCREEN_SETTLE ?? "")) return { source: null, why: "SCREEN_SETTLE is off" };
   if (!inferenceEnabled()) return { source: null, why: "no inference key" };
   const on = Object.keys(pictures).join(", ") || "no platform";
   // ODDIE_CALL=off on Railway: the screen still settles, and oddie makes no call of its own.
   const picks = !/^(off|0|false|no)$/i.test(process.env.ODDIE_CALL ?? "");
   return {
-    why: `${FRAME_MODEL}, events confirmed by ${MODEL}, pictures from ${on}, oddie's own call ${picks ? `on (${PICK_MODEL})` : "off"}`,
+    why: `${FRAME_MODEL}, events confirmed by ${MODEL}, pictures from ${on}, oddie's own call ${picks ? `on (${PICK_MODEL}${alive ? ", CS2 players alive" : ""})` : "off"}`,
     source: {
       grab: async (platform, channelId) => {
         const take = pictures[platform];
@@ -714,6 +719,7 @@ export function screenSource(pictures: Partial<Record<Platform, (channelId: stri
       confirm: confirmScreen,
       ...(near ? { near } : {}),
       ...(picks ? { pick: pickScreen } : {}),
+      ...(picks && alive ? { alive } : {}),
       shrink: shrinkFrame,
     },
   };

@@ -88,7 +88,7 @@ import type { FrameSource } from "../games/frames.js";
 import type { PracticeSource } from "../games/practiceSource.js";
 import { deathWindowOf, type ScreenSource } from "../games/screen.js";
 import { reportOpened, reportSettled } from "./openedMail.js";
-import type { PastCall } from "./oddieRecord.js";
+import type { Alive, PastCall } from "./oddieRecord.js";
 
 export type Platform = "kick" | "twitch" | "youtube" | "x";
 export type Side = "yes" | "no";
@@ -304,8 +304,9 @@ export interface OddieCall { pick: Side; why: string }
 /** What is kept beside it, for the calls after it (src/live/oddieLearn.ts): how sure
  *  oddie was of the side it said, the reader's own words in full, the model that read
  *  the picture, the stream's category then, the reader's own chance that the answer is
- *  yes, and what oddie learned made of it. Nothing here is said in chat. */
-export interface OddieMore { sure?: number | null; full?: string | null; model?: string | null; game?: string | null; read?: number | null; learned?: number | null }
+ *  yes, and what oddie learned made of it; in CS2's round, the players alive on each
+ *  side in the same picture. Nothing here is said in chat. */
+export interface OddieMore { sure?: number | null; full?: string | null; model?: string | null; game?: string | null; read?: number | null; learned?: number | null; alive?: Alive | null }
 
 /** One call oddie made on its own on a connected stream (src/live/practice.ts), as it opened. */
 export interface PracticeOpen {

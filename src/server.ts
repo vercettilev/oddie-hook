@@ -42,7 +42,7 @@ import { frameSource } from "./games/frames.js";
 import { fetchPicture, screenSource, SCREEN_FRAME_WIDTH } from "./games/screen.js";
 import { SCREEN_TICK_MS, watchScreens } from "./live/screenCalls.js";
 import { PRACTICE_TICK_MS, practiceChannels, practiceOn, watchPractice } from "./live/practice.js";
-import { practiceSource } from "./games/practiceSource.js";
+import { aliveReader, practiceSource } from "./games/practiceSource.js";
 import { configurePracticeBudget, practiceDailyUsd } from "./games/practiceBudget.js";
 import { allStandings, callerRecord, callsBetween, channelById, lastSettledCall, liveStore, showcaseCalls, streaksFor, type ShowcaseCall } from "./store/live.js";
 import { callStrip } from "./live/landingStrip.js";
@@ -2310,7 +2310,7 @@ if (kickConfigured() || twitchConfigured() || youtubeConfigured() || xLiveConfig
   const screen = screenSource({
     x: (channelId) => xPicture(channelId, { fetchPicture, log: liveLog, ...(frames.source ? { twitchFrame: (login: string) => frameOf("twitch", login) } : {}) }),
     ...(frames.source ? { twitch: fromStream("twitch"), kick: fromStream("kick") } : {}),
-  }, frames.source?.near);
+  }, frames.source?.near, aliveReader());
   clock.screen = screen.source ?? undefined;
   liveLog(screen.source ? `screen on: ${screen.why}` : `screen off: ${screen.why}`);
   // Its own beat: a picture and a read take seconds, and the clock's tick

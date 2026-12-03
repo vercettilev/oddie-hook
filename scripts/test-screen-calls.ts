@@ -7,9 +7,11 @@
 // Run with: npm run test-screen-calls
 
 import { handleChat, lockDue, parseCommand, LIVE_COPY, _resetLive, type ChatMessage, type LiveDeps } from "../src/live/calls.js";
-import { callFrame, keepMoment, keepOddieCall, labeledMoments, liveStore, momentStats, oddieFrame, recentCalls, saveChannel, saveOddieFrame, settledCalls, _resetLiveStore, _setMomentCap, MOMENT_FRAMES_MB } from "../src/store/live.js";
-import { learningCurve, oddieScore, questionKey, recordFor, recordWhy, RECORD_HERE_MAX, RECORD_SAY_ELSEWHERE_MIN, RECORD_SAY_MIN, type OddieRecord, type PastCall } from "../src/live/oddieRecord.js";
-import { chanceOf, features, learnFor, oddieDecides, GUARD_CALLS, GUARD_MIN, GUARD_SURE, LAST_WHY, LAST_WITHIN_MS } from "../src/live/oddieLearn.js";
+import { aliveOf, callFrame, keepMoment, keepOddieCall, labeledMoments, liveStore, momentStats, oddieFrame, recentCalls, saveChannel, saveOddieFrame, settledCalls, _resetLiveStore, _setMomentCap, MOMENT_FRAMES_MB } from "../src/store/live.js";
+import { learningCurve, oddieScore, questionKey, recordFor, recordWhy, RECORD_HERE_MAX, RECORD_SAY_ELSEWHERE_MIN, RECORD_SAY_MIN, type Alive, type OddieRecord, type PastCall } from "../src/live/oddieRecord.js";
+import { aliveEdge, aliveWhy, chanceOf, features, inPlay, isCs2, learnFor, oddieDecides, readsAlive, ALIVE_SAY_MIN, GUARD_CALLS, GUARD_MIN, GUARD_SURE, LAST_WHY, LAST_WITHIN_MS, LEARN_ROWS, LEARN_ROWS_ALIVE } from "../src/live/oddieLearn.js";
+import { recordedRounds, RECORDED_QUESTION } from "../src/live/cs2Rounds.js";
+import { CS2_ROUNDS } from "../src/live/cs2Rounds.data.js";
 import { NOT_A_GAME, SCREEN_AFTER_RESULT_MS, SCREEN_DEATH_GRACE_MS, SCREEN_IDLE_MS, SCREEN_WINDOW_SLACK_MS, watchScreens, _resetScreens, SCREEN_AGREE_MS, SCREEN_GRACE_MS, SCREEN_EVERY_MS, SCREEN_CONFIRM_MS, SCREEN_MAX_AGE_MS, SCREEN_TICK_MS, SCREEN_EVENT_EVERY_MS, SCREEN_EVENT_MAX_AGE_MS, SCREEN_PER_HOUR, SCREEN_OUTAGE_MS, SCREEN_ALERT_GAP_MS, SCREEN_OPS_COPY, SCREEN_X_EVERY_MS, SCREEN_X_PER_HOUR, ODDIE_CALL_AFTER_RESULT_MS, ODDIE_CALL_TRIES, ODDIE_CALL_WITHIN_MS, MOMENT_EVERY_MS } from "../src/live/screenCalls.js";
 import { recordScreenSpend, _resetScreenBudget } from "../src/games/screenBudget.js";
 import { askScreen, callScope, cleanSeen, cleanWhy, deathWindowOf, fetchPicture, parsePick, parseScreen, parseStat, pickPrompt, pickScreen, quotedResult, shrinkFrame, PICK_MODEL, roundNotMatch, screenPrompt, screenSource, statRule, winnerDecides, SCREEN_FRAME_WIDTH, WHY_MAX_CHARS, WHY_MAX_WORDS, type ScreenPick, type ScreenReading, type ScreenSource } from "../src/games/screen.js";
@@ -72,16 +74,20 @@ console.log("what the reader says");
 
 const T0 = Date.UTC(2026, 9, 16, 12, 0, 0);
 async function room(over: { live?: boolean; matchCalls?: boolean; strong?: boolean; near?: boolean; x?: boolean; game?: string | null; own?: boolean;
-  shrink?: (jpeg: Buffer) => Promise<Buffer | null> } = {}) {
+  shrink?: (jpeg: Buffer) => Promise<Buffer | null>; alive?: boolean; start?: number } = {}) {
   _resetLiveStore(); _resetLive(); _resetScreens();
+  const t0 = over.start ?? T0;
   // On X every picture differs unless a test hands out the same one twice.
   const platform = over.x ? "x" : "kick", channelId = over.x ? "200" : "100";
   await saveChannel({ platform, channelId, slug: "nova", name: "nova", avatar: null,
     accessToken: null, refreshToken: null, tokenExpiresAt: null, active: true });
   if (over.matchCalls === false) await liveStore.setMatchCalls(platform, channelId, false);
-  let clock = T0;
+  let clock = t0;
   const said: string[] = [];
   const readings: Array<ScreenReading | Error> = [];
+  // CS2's players alive (over.alive): what the reader of the scoreboard answers next, and how often it was asked.
+  const aliveReads: Array<Alive | null | Error> = [];
+  let aliveAsks = 0;
   const strong: Array<ScreenReading | Error> = [];
   const pics: Buffer[] = [];
   let grabs = 0, asks = 0, confirms = 0;
@@ -108,6 +114,7 @@ async function room(over: { live?: boolean; matchCalls?: boolean; strong?: boole
       if (p instanceof Error) throw p;
       return p === undefined ? { pick: "no" as const, sure: 0.75, why: "car drifting right" } : p;
     } } : {}),
+    ...(over.alive ? { alive: async () => { aliveAsks++; const a = aliveReads.shift(); if (a instanceof Error) throw a; return a ?? null; } } : {}),
   };
   const deps: LiveDeps = {
     store: liveStore, now: () => clock,
@@ -123,8 +130,8 @@ async function room(over: { live?: boolean; matchCalls?: boolean; strong?: boole
   const line = (who: string, text: string, canRun = false): ChatMessage => ({
     platform, channelId, messageId: `m${++n}`, senderId: who, senderName: who, canRun, text,
   });
-  const at = async (ms: number) => { clock = T0 + ms; return watchScreens(deps); };
-  return { deps, said, readings, strong, pics, line, at, ownCalls, ownAsked, hooks, noPicture: (n: number) => { blank = n; },
+  const at = async (ms: number) => { clock = t0 + ms; return watchScreens(deps); };
+  return { deps, said, readings, strong, pics, line, at, ownCalls, ownAsked, hooks, aliveReads, aliveAsked: () => aliveAsks, noPicture: (n: number) => { blank = n; },
     counts: () => ({ grabs, asks, confirms }), asked: (q: string) => asked.filter((x) => x === q).length,
     last: () => said[said.length - 1] ?? "", unsettled: () => liveStore.unsettled(platform, channelId) };
 }
@@ -1625,6 +1632,142 @@ Take a side, yes or no, even when the picture says little: a call from the scene
   const page = readFileSync("public/settles.html", "utf8");
   check("the page on how oddie settles says its own call learns game by game, and has no say in the result",
     page.includes("It learns game by game.") && page.includes("Its call has no say in the result.") && !page.includes("with that record in hand"));
+}
+
+console.log("\nin CS2's round oddie also reads who is still alive, and learns what a player more or less is worth (Lev, 3 Dec)");
+{
+  const cs = "Counter-Strike 2";
+  const rq = "will we win this round?";
+  const DEC4 = Date.UTC(2026, 11, 4, 12, 0, 0);
+  const at = { id: "900", platform: "kick" as const, channelId: "100", question: rq, openedAt: DEC4 };
+  check("the round's question in CS2, however a mod words it, on Kick's name for the game or Twitch's, is the one the players alive are read for",
+    readsAlive(rq, ["nova"], cs) && readsAlive("will nova win this round?", ["nova"], cs) && readsAlive("do we take the round", ["nova"], "Counter-Strike")
+    && isCs2("counter strike 2") && !isCs2("VALORANT") && !isCs2(null));
+  check("...and no other: the match, another game, a death, no game",
+    !readsAlive("will we win this match?", ["nova"], cs) && !readsAlive(rq, ["nova"], "VALORANT") && !readsAlive("will nova die in the next 3 minutes?", ["nova"], cs)
+    && !readsAlive(rq, ["nova"], null) && !readsAlive(rq, ["nova"], "Grand Theft Auto VI"));
+
+  // The recorded rounds it starts from: every moment whole, in order, all over before December.
+  const okAlive = (o: number, t: number) => (o === -1 && t === -1) || (o >= 0 && o <= 5 && t >= 0 && t <= 5 && Number.isInteger(o) && Number.isInteger(t));
+  check("the recorded CS2 rounds: 1,653 moments, in the order they were taken, each with its round's end, a result, both chances and the players alive or none",
+    CS2_ROUNDS.length === 1653 && CS2_ROUNDS.every(([o, st, rec, won, read, learned, a, b], i) => st >= o && (i === 0 || o >= CS2_ROUNDS[i - 1][0])
+      && Number.isInteger(rec) && rec >= 1 && (won === 0 || won === 1) && read >= 0 && read <= 1 && learned >= 0 && learned <= 1 && okAlive(a, b))
+    && Math.max(...CS2_ROUNDS.map((r) => r[1])) < Date.UTC(2026, 11, 1), String(CS2_ROUNDS.length));
+  const rows = recordedRounds(cs);
+  check("...read as calls on other channels asking the round's question, under the stream's own name for the game, made once a name",
+    rows.length === CS2_ROUNDS.length && rows.every((p) => p.question === RECORDED_QUESTION && RECORDED_QUESTION === rq && p.game === cs && /^recorded-\d+$/.test(p.channelId)
+      && /^r\d+$/.test(p.id) && p.name === null && p.slug === null && p.matchId === null)
+    && recordedRounds(cs) === rows && recordedRounds("Counter-Strike")[0].game === "Counter-Strike" && rows.filter((p) => p.alive).length === 1385,
+    String(rows.filter((p) => p.alive).length));
+
+  const l42 = learnFor(at, ["nova"], cs, [], 0.4, { alive: { ours: 4, theirs: 2 } })!;
+  const l24 = learnFor(at, ["nova"], cs, [], 0.6, { alive: { ours: 2, theirs: 4 } })!;
+  const l55 = learnFor(at, ["nova"], cs, [], 0.5, { alive: { ours: 5, theirs: 5 } })!;
+  check("a channel's first CS2 round starts from the recorded rounds: two players up it says a win, whatever the picture said",
+    l42.rows === 1653 && l42.chance > 0.8 && l42.use && l42.guard.calls === GUARD_CALLS && l42.guard.learned < l42.guard.reader
+    && JSON.stringify(l42.alive) === '{"ours":4,"theirs":2}' && JSON.stringify(l42.seen) === '{"won":81,"of":91}' && LEARN_ROWS_ALIVE === 2000 && LEARN_ROWS === 400,
+    JSON.stringify({ chance: l42.chance, use: l42.use, rows: l42.rows, guard: l42.guard, seen: l42.seen }));
+  check("...two players down, a loss; even, close to half, with no count for chat",
+    l24.chance < 0.2 && JSON.stringify(l24.seen) === '{"won":5,"of":66}' && l55.chance > 0.45 && l55.chance < 0.6 && l55.seen === null,
+    JSON.stringify({ down: l24.chance, even: l55.chance }));
+  const l51 = learnFor(at, ["nova"], cs, [], 0.5, { alive: { ours: 5, theirs: 1 } })!;
+  check("...three players up or more is one band in the count: few rounds are seen further apart",
+    JSON.stringify(l51.seen) === '{"won":49,"of":49}' && l51.chance > l42.chance && aliveWhy(l51, "yes") === "5v1, teams 3+ players up won 49 of 49 times", JSON.stringify(l51.seen));
+  const over = learnFor(at, ["nova"], cs, [], 0.5, { alive: { ours: 0, theirs: 3 } })!;
+  check("a side with nobody left says nothing, the round being over: weighed as not read, and never in the count",
+    over.alive === null && over.seen === null && inPlay({ ours: 0, theirs: 3 }) === null && inPlay({ ours: 3, theirs: 0 }) === null && inPlay(null) === null
+    && JSON.stringify(inPlay({ ours: 1, theirs: 1 })) === '{"ours":1,"theirs":1}'
+    && recordedRounds(cs).filter((p) => p.alive && aliveEdge(p.alive) === 2).length === 96, String(recordedRounds(cs).filter((p) => p.alive && aliveEdge(p.alive) === 2).length));
+  const unread = learnFor(at, ["nova"], cs, [], 0.5, { alive: null })!;
+  check("...players not read are weighed as even, and chat gets no count", unread.alive === null && unread.seen === null && Math.abs(unread.chance - l55.chance) < 1e-9);
+  check("...the replay that made them starts from nothing, and so does a call opened before they were recorded",
+    learnFor(at, ["nova"], cs, [], 0.5, { alive: { ours: 4, theirs: 2 }, recorded: false })!.rows === 0
+    && Math.abs(learnFor(at, ["nova"], cs, [], 0.5, { alive: { ours: 4, theirs: 2 }, recorded: false })!.chance - 0.5) < 1e-9
+    && learnFor({ ...at, openedAt: Date.UTC(2026, 9, 16) }, ["nova"], cs, [], 0.5, { alive: { ours: 4, theirs: 2 } })!.rows === 0);
+  const val = learnFor(at, ["nova"], "VALORANT", [], 0.5, { alive: { ours: 4, theirs: 2 } })!;
+  const gta6 = learnFor({ ...at, question: "will nova die in the next 3 minutes?" }, ["nova"], "Grand Theft Auto VI", [], 0.3, { alive: { ours: 4, theirs: 2 } })!;
+  check("...and no other question or game is touched: no recorded rounds, no players alive, the reader as it was",
+    val.rows === 0 && val.alive === null && val.seen === null && Math.abs(val.chance - 0.5) < 1e-9 && gta6.rows === 0 && gta6.alive === null && Math.abs(gta6.chance - 0.3) < 1e-9);
+
+  // The channel's own rounds push the recorded ones out of the guard: here every one of them went against what was learned.
+  const own = Array.from({ length: GUARD_CALLS }, (_, i): PastCall => ({ id: String(1000 + i), platform: "kick", channelId: "100", name: "nova", slug: "nova", question: rq,
+    outcome: i % 2 ? "yes" : "no", openedAt: DEC4 - (GUARD_CALLS - i) * 120_000 - 60_000, settledAt: DEC4 - (GUARD_CALLS - i) * 120_000, matchId: null,
+    oddie: null, sure: null, game: cs, model: "claude-haiku-5-5", hadRecord: false, read: 0.5, learned: i % 2 ? 0.05 : 0.95, alive: null, yes: 0, no: 0 }));
+  const pushed = learnFor(at, ["nova"], cs, own, 0.4, { alive: { ours: 4, theirs: 2 } })!;
+  check("...and where the channel's own latest rounds went against what it learned, the guard keeps the reader's call",
+    pushed.guard.calls === GUARD_CALLS && !pushed.use && pushed.guard.learned > pushed.guard.reader && pushed.rows === LEARN_ROWS_ALIVE, JSON.stringify(pushed.guard));
+
+  // What chat hears.
+  const seen = (won: number, of: number) => ({ won, of });
+  check("chat hears the players alive as it read them, and how teams as far up did on the times it learned from",
+    aliveWhy({ alive: { ours: 4, theirs: 2 }, seen: seen(85, 96) }, "yes") === "4v2, teams 2 players up won 85 of 96 times"
+    && aliveWhy({ alive: { ours: 4, theirs: 3 }, seen: seen(144, 184) }, "yes") === "4v3, teams a player up won 144 of 184 times"
+    && aliveWhy({ alive: { ours: 5, theirs: 1 }, seen: seen(56, 57) }, "yes") === "5v1, teams 3+ players up won 56 of 57 times"
+    && aliveWhy({ alive: { ours: 2, theirs: 4 }, seen: seen(5, 67) }, "no") === "2v4, teams 2 players down won 5 of 67 times"
+    && aliveWhy({ alive: { ours: 3, theirs: 4 }, seen: seen(44, 160) }, "no") === "3v4, teams a player down won 44 of 160 times");
+  check("...never where nobody is up, from too few times, where most went the other way, or with nothing read",
+    aliveWhy({ alive: { ours: 3, theirs: 3 }, seen: seen(50, 90) }, "yes") === "" && aliveWhy({ alive: { ours: 4, theirs: 2 }, seen: seen(ALIVE_SAY_MIN - 1, ALIVE_SAY_MIN - 1) }, "yes") === ""
+    && aliveWhy({ alive: { ours: 4, theirs: 2 }, seen: seen(85, 96) }, "no") === "" && aliveWhy({ alive: { ours: 4, theirs: 2 }, seen: seen(48, 96) }, "yes") === ""
+    && aliveWhy({ alive: null, seen: null }, "yes") === "" && aliveWhy(null, "no") === "" && ALIVE_SAY_MIN === 10 && aliveEdge(null) === 0 && aliveEdge({ ours: 1, theirs: 4 }) === -3);
+  const turnedUp = oddieDecides({ pick: "no", sure: 0.6, why: "team down on score" }, l42, { here: [{ outcome: "yes", oddie: null }, { outcome: "yes", oddie: null }, { outcome: "yes", oddie: null }], elsewhere: null });
+  check("where the players alive turn the reader's side, they are what chat hears, ahead of the count",
+    turnedUp.pick === "yes" && turnedUp.turned && turnedUp.why === "4v2, teams 2 players up won 81 of 91 times" && Math.abs(turnedUp.sure - l42.chance) < 1e-12, JSON.stringify(turnedUp));
+  check("...and a line that never reads as a command",
+    LIVE_COPY.oddieCall("yes", turnedUp.why) === "oddie says YES: 4v2, teams 2 players up won 81 of 91 times. Think it's wrong? !no" && parseCommand(LIVE_COPY.oddieCall("yes", turnedUp.why)) === null);
+  const kept = oddieDecides({ pick: "yes", sure: 0.55, why: "two kills ahead" }, l42, null);
+  check("...where the reader already said it, the reader's words stay and only how sure changes",
+    kept.pick === "yes" && !kept.turned && kept.why === "two kills ahead" && Math.abs(kept.sure - l42.chance) < 1e-12);
+
+  // The store keeps them as a team can have them.
+  check("players alive are kept only as whole numbers from 0 to 5, both of them",
+    JSON.stringify(aliveOf(4, 2)) === '{"ours":4,"theirs":2}' && JSON.stringify(aliveOf(0, 5)) === '{"ours":0,"theirs":5}'
+    && aliveOf(6, 1) === null && aliveOf(-1, 2) === null && aliveOf(2.5, 1) === null && aliveOf("4", 2) === null && aliveOf(null, 2) === null && aliveOf(3, undefined) === null);
+
+  // Live: a CS2 round opens on a connected stream, the reader says no, the scoreboard reads 4v2.
+  const r = await room({ own: true, game: cs, alive: true, start: DEC4 });
+  r.aliveReads.push({ ours: 4, theirs: 2 });
+  r.ownCalls.push({ pick: "no", sure: 0.6, why: "team down on score" });
+  await handleChat(r.line("nova", `!call ${rq}`, true), r.deps);
+  await r.at(2_000);
+  check("live, the scoreboard is read beside the reader's look, once, and chat hears what the players alive say",
+    r.aliveAsked() === 1 && r.ownAsked.length === 1 && r.last() === "oddie says YES: 4v2, teams 2 players up won 81 of 91 times. Think it's wrong? !no",
+    JSON.stringify({ alive: r.aliveAsked(), said: r.said }));
+  await handleChat(r.line("nova", "!call yes", true), r.deps);
+  const [first] = await settledCalls({ limit: 1 });
+  check("...kept with the call: the players alive, the reader's chance and what was learned",
+    JSON.stringify(first?.alive) === '{"ours":4,"theirs":2}' && Math.abs((first?.read ?? 0) - 0.4) < 1e-6 && (first?.learned ?? 0) > 0.8 && first?.oddie === "yes", JSON.stringify(first));
+  // The next round: its own result is one more time teams two up won.
+  r.aliveReads.push({ ours: 4, theirs: 2 });
+  r.ownCalls.push({ pick: "no", sure: 0.6, why: "team down on score" });
+  await handleChat(r.line("nova", `!call ${rq}`, true), r.deps);
+  await r.at(2_000 + ODDIE_CALL_AFTER_RESULT_MS + 6_000);
+  check("...and the channel's own result joins what chat hears on the next round",
+    r.aliveAsked() === 2 && r.last() === "oddie says YES: 4v2, teams 2 players up won 82 of 92 times. Think it's wrong? !no", r.last());
+
+  const m = await room({ own: true, game: cs, alive: true, start: DEC4 });
+  await handleChat(m.line("nova", "!call will we win this match?", true), m.deps);
+  await m.at(2_000);
+  const v = await room({ own: true, game: "VALORANT", alive: true, start: DEC4 });
+  await handleChat(v.line("nova", `!call ${rq}`, true), v.deps);
+  await v.at(2_000);
+  check("the scoreboard is never read for the match, nor in another game", m.aliveAsked() === 0 && m.ownAsked.length === 1 && v.aliveAsked() === 0 && v.ownAsked.length === 1);
+
+  const e = await room({ own: true, game: cs, alive: true, start: DEC4 });
+  e.aliveReads.push(new Error("scoreboard reader 529"));
+  e.ownCalls.push({ pick: "no", sure: 0.6, why: "team down on score" });
+  await handleChat(e.line("nova", `!call ${rq}`, true), e.deps);
+  await e.at(2_000);
+  const [openE] = await e.unsettled();
+  check("a scoreboard that cannot be read never costs the call: oddie still says one, with no count of players alive",
+    e.aliveAsked() === 1 && openE?.oddie !== undefined && openE?.oddie !== null && !/teams .* won/.test(e.last()) && /^oddie says (YES|NO): /.test(e.last()), e.last());
+  await handleChat(e.line("nova", "!call no", true), e.deps);
+  check("...and none is kept with it", (await settledCalls({ limit: 1 }))[0]?.alive === null);
+  const odd = await room({ own: true, game: cs, start: DEC4 });
+  await handleChat(odd.line("nova", `!call ${rq}`, true), odd.deps);
+  const [oddOpen] = await odd.unsettled();
+  await keepOddieCall(oddOpen.id, "yes", "x", { alive: { ours: 7, theirs: 2 } });
+  await handleChat(odd.line("nova", "!call yes", true), odd.deps);
+  check("players alive no team can have are not kept", (await settledCalls({ limit: 1 }))[0]?.alive === null);
 }
 
 console.log("\nevery minute it watches is kept as a lesson (Lev, 30 Nov: data that turns into a moat)");

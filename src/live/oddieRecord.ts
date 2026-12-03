@@ -74,10 +74,16 @@ export interface PastCall {
    *  made before either was kept, and the learned one where the layer was off. */
   read: number | null;
   learned: number | null;
+  /** CS2's round: the players alive on each side in the picture oddie called on, where they were
+   *  read (src/live/oddieLearn.ts readsAlive). Absent or null anywhere else. */
+  alive?: Alive | null;
   /** The room's answers. */
   yes: number;
   no: number;
 }
+
+/** Players still alive on each side, the streamer's own side first, as the scoreboard showed them. */
+export interface Alive { ours: number; theirs: number }
 
 export interface OddieRecord {
   /** The same question on this channel, oldest first: at most RECORD_HERE_MAX, the latest. */

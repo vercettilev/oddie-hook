@@ -8,8 +8,9 @@
  * that have their result (oddieRecord.ts sameQuestion): how far to trust the
  * reader's chance, this channel's history on the question, the game's, and
  * how the channel's previous call of it just came out (LAST_WITHIN_MS).
- * Nothing is trained ahead. Every game starts at the reader alone and moves
- * only as its own results come in, held back the more, the fewer they are.
+ * Nothing is trained ahead but CS2's round (WHO IS STILL ALIVE). Every other
+ * game starts at the reader alone and moves only as its own results come in,
+ * held back the more, the fewer they are.
  *
  * WHAT JUST HAPPENED (Lev, 30 Nov: "valorantta öğrenme işi gta 6'dan iyi
  * çalışmalıydı"). How often a question comes out yes says nothing where it is
@@ -19,6 +20,24 @@
  * something it can learn, for any question: nothing says what it means; the
  * results do. In Valorant the same is weak (56 % against 46 % on the new
  * rounds whose round before was read), and nothing there is learned.
+ *
+ * WHO IS STILL ALIVE (Lev, 3 Dec: "technically veeeeery impressive olmalı",
+ * then "ikisi birden"). Mid-round in CS2 the reader is a coin flip, and it
+ * says about the same whether its team has three players more alive or two
+ * fewer. The results say what those are worth: on recorded rounds, teams a
+ * player up won 143 of 183 times, two up 81 of 91, three or more up 49 of
+ * 49; a player down 44 of 160, two down 5 of 66. So in CS2's round
+ * (readsAlive) oddie also reads the players alive off the picture it calls on
+ * (src/games/practiceSource.ts readAlive), and what one more or one fewer is
+ * worth is learned from the results like the rest: one more input, the
+ * edge, ours less theirs. It is learned from LEARN_ROWS_ALIVE moments, not
+ * LEARN_ROWS: it is the game's rule, not a night's habit, and the latest 400
+ * recorded moments held too few teams down to learn them (it said 42 % a
+ * player down, where 28 % of them won). It starts from those recorded rounds
+ * (src/live/cs2Rounds.ts), read as other channels' calls, so the guard weighs
+ * them until a channel's own rounds push them out. A side with nobody left
+ * says nothing (inPlay): that round is over, and which round a call then
+ * means is not known.
  *
  * A GUARD. What it learned is used only where it has been the better guess on
  * the latest calls of that game and question (GUARD_CALLS of them, at least
@@ -31,9 +50,10 @@
  * WHAT CHAT HEARS. Oddie's line says what it went by. Where what it learned
  * turns the reader's side, the line says what backs the turn: the count
  * (oddieRecord.ts recordWhy: "happened 2 of the last 10 times"), or else the
- * channel's last result (LAST_WHY: "didn't happen last time"). Where nothing
- * chat could hear backs it, the reader's call stands. What is said is made
- * from the results, never written by a model.
+ * channel's last result (LAST_WHY: "didn't happen last time"); in CS2's round
+ * the players alive come first (aliveWhy: "4v2, teams 2 players up won 81 of
+ * 91 times"). Where nothing chat could hear backs it, the reader's call
+ * stands. What is said is made from the results, never written by a model.
  *
  * MEASURED (30 Nov to 1 Dec, ~/oddie-outreach/2026-11-30-practice-3:
  * replay.mts, replay-output.txt). This file itself, replayed on the reader's
@@ -53,6 +73,17 @@
  *     15 channels): the reader alone 57.9 %, then 52.8 %, and the learned guess
  *     never used: the next round is close to a coin flip, and the guard keeps
  *     the reader's call.
+ *   CS2 mid-round, with the players alive (3 Dec, ~/oddie-outreach/2026-12-03-
+ *     cs2-durum: seed.mts, seed-output.txt): 1,653 moments of those 479
+ *     rounds, 20 s apart while each round was played, the players alive read
+ *     on 1,385, each moment opened as a call in the order they were taken.
+ *     The reader alone right 49.8 % (Brier 0.257); oddie as it was before
+ *     this, 50.9 % (0.258); with the players alive, 65.8 % (0.218). Where the
+ *     learned guess was used (1,422 moments, once it had proven itself), the
+ *     reader 49.9 % and oddie 68.5 % (0.256 to 0.211); there, where a team was
+ *     up or down (513), 53.2 % and 82.1 % (0.251 to 0.146). Learning from the
+ *     latest 400 moments instead of 2,000: 65.9 % where used, against 68.3 %
+ *     (both before inPlay).
  * The first replay held the guard to "better on the latest calls" alone: it
  * let the learned guess in on 30 Valorant rounds and turned 2, both wrongly.
  * Hence GUARD_SURE. GUARD_CALLS was chosen on the first sets alone (60, 120,
@@ -65,10 +96,13 @@
  * count alone) to 63.9 %.
  */
 import type { Platform, Side } from "./calls.js";
-import { recordWhy, sameQuestion, type OddieRecord, type PastCall } from "./oddieRecord.js";
+import { recordedRounds } from "./cs2Rounds.js";
+import { questionKey, recordWhy, sameQuestion, type Alive, type OddieRecord, type PastCall } from "./oddieRecord.js";
 
 /** It learns from the latest this many calls of the game and question with the reader's chance kept. */
 export const LEARN_ROWS = 400;
+/** ...and in CS2's round from this many: what a player more or less alive is worth is the game's, not a night's. */
+export const LEARN_ROWS_ALIVE = 2000;
 /** The guard: how the two guesses did on the latest this many calls, and from how many it is believed. */
 export const GUARD_CALLS = 400;
 export const GUARD_MIN = 20;
@@ -79,6 +113,8 @@ export const GUARD_SURE = 2;
 export const LAST_WITHIN_MS = 20 * 60_000;
 /** Where it starts: the reader's chance, as it is, and nothing else. */
 const START = [0, 1, 0, 0, 0];
+/** ...and in CS2's round, with the players alive weighed at nothing until the results say what they are worth. */
+const START_ALIVE = [...START, 0];
 /** How hard it is held to the start, against the pull of the results: the fewer, the harder it holds. */
 const HOLD = 2;
 
@@ -122,6 +158,26 @@ function lastResult(at: At, pool: PastCall[]): PastCall | null {
   return last;
 }
 
+/** CS2, whatever the platform calls it ("Counter-Strike 2", "Counter-Strike"). */
+export const isCs2 = (game: string | null | undefined): boolean => typeof game === "string" && /counter[\s-]*strike/i.test(game);
+
+/** The one question oddie reads the players alive for: winning the round, in CS2. */
+export const readsAlive = (question: string, names: Array<string | null | undefined>, game: string | null): boolean =>
+  isCs2(game) && questionKey(question, names) === "@ win round";
+
+/** Players alive, ours less theirs: 0 where they were not read. */
+export const aliveEdge = (a: Alive | null | undefined): number => (a ? a.ours - a.theirs : 0);
+
+/** The players alive as the learning weighs them: none where a side has nobody left, for that
+ *  round is over, and which round a call then means is not known. */
+export const inPlay = (a: Alive | null | undefined): Alive | null => (a && a.ours > 0 && a.theirs > 0 ? a : null);
+
+/** Three players up or down or more is one band in what chat hears: few rounds are seen further apart. */
+const band = (edge: number) => Math.max(-3, Math.min(3, edge));
+
+/** Chat hears what teams so placed did only from this many times. */
+export const ALIVE_SAY_MIN = 10;
+
 /** a·x = b for a small square system (Gaussian elimination, largest pivot first). */
 function solve(a: number[][], b: number[]): number[] {
   const n = b.length;
@@ -151,13 +207,13 @@ function solve(a: number[][], b: number[]): number[] {
  * way on one result as on four hundred (plain gradient steps swung to a sure
  * YES on a single NO, 30 Nov).
  */
-function fit(rows: Array<{ x: number[]; y: number }>): number[] {
-  let w = [...START];
+function fit(rows: Array<{ x: number[]; y: number }>, start: number[] = START): number[] {
+  let w = [...start];
   if (!rows.length) return w;
   const cost = (v: number[]) => rows.reduce((s, { x, y }) => { const z = dot(v, x); return s + Math.max(z, 0) + Math.log1p(Math.exp(-Math.abs(z))) - y * z; }, 0)
-    + (HOLD / 2) * v.reduce((s, vk, k) => s + (vk - START[k]) ** 2, 0);
+    + (HOLD / 2) * v.reduce((s, vk, k) => s + (vk - start[k]) ** 2, 0);
   for (let it = 0; it < 30; it++) {
-    const g = w.map((v, k) => HOLD * (v - START[k]));
+    const g = w.map((v, k) => HOLD * (v - start[k]));
     const hess = w.map((_, i) => w.map((__, j) => (i === j ? HOLD : 0)));
     for (const { x, y } of rows) {
       const p = sigmoid(dot(w, x));
@@ -187,21 +243,33 @@ export interface Learned {
   guard: { calls: number; reader: number; learned: number };
   /** How the channel's previous call of the question just came out (within LAST_WITHIN_MS), or null. */
   last: Side | null;
+  /** CS2's round: the players alive it was told of, and how teams as far up or down did on the
+   *  times it learned from (both null elsewhere, or where nobody was up or down). */
+  alive: Alive | null;
+  seen: { won: number; of: number } | null;
 }
 
 /**
  * What oddie learned says to a call that just opened, from the reader's
  * chance on it (`read`) and the calls settled before it (`past`, in any
  * order; the same reads as the record). Null when the question has no words
- * to match.
+ * to match. In CS2's round (readsAlive) it also weighs the players alive in
+ * the picture (`alive`, null where they were not read), and learns from the
+ * recorded rounds (src/live/cs2Rounds.ts) beside its own results, unless
+ * `recorded` is false (the replay that made them).
  */
-export function learnFor(call: At & { question: string }, names: Array<string | null | undefined>, game: string | null, past: PastCall[], read: number): Learned | null {
+export function learnFor(call: At & { question: string }, names: Array<string | null | undefined>, game: string | null, past: PastCall[], read: number,
+  opts: { alive?: Alive | null; recorded?: boolean } = {}): Learned | null {
   const same = sameQuestion(call, names, game, past);
   if (!same) return null;
-  const pool = [...same.here, ...same.others];
-  const taught = pool.filter((p) => p.read !== null).sort(bySettled).slice(-LEARN_ROWS);
-  const w = fit(taught.map((p) => ({ x: features(p.read!, p, pool), y: yes(p) })));
-  const chance = sigmoid(dot(w, features(read, call, pool)));
+  const situated = readsAlive(call.question, names, game);
+  const recorded = situated && game !== null && opts.recorded !== false ? recordedRounds(game).filter((p) => p.settledAt <= call.openedAt) : [];
+  const pool = [...same.here, ...same.others, ...recorded];
+  const alive = situated ? inPlay(opts.alive) : null;
+  const x = (r: number, at: At, a: Alive | null | undefined) => (situated ? [...features(r, at, pool), aliveEdge(inPlay(a))] : features(r, at, pool));
+  const taught = pool.filter((p) => p.read !== null).sort(bySettled).slice(-(situated ? LEARN_ROWS_ALIVE : LEARN_ROWS));
+  const w = fit(taught.map((p) => ({ x: x(p.read!, p, p.alive), y: yes(p) })), situated ? START_ALIVE : START);
+  const chance = sigmoid(dot(w, x(read, call, alive)));
   const judged = pool.filter((p) => p.read !== null && p.learned !== null).sort(bySettled).slice(-GUARD_CALLS);
   const n = judged.length;
   const brier = (f: (p: PastCall) => number) => judged.reduce((s, p) => s + (f(p) - yes(p)) ** 2, 0) / Math.max(1, n);
@@ -212,13 +280,32 @@ export function learnFor(call: At & { question: string }, names: Array<string | 
   const spread = Math.sqrt(gain.reduce((s, d) => s + (d - mean) ** 2, 0) / Math.max(1, n - 1));
   const use = n >= GUARD_MIN && mean > 0 && mean > (GUARD_SURE * spread) / Math.sqrt(n);
   const last = lastResult(call, pool);
-  return { chance, use, rows: taught.length, guard, last: last ? last.outcome : null };
+  // How teams as far up or down did, on every time it learned from where the players alive were read.
+  const edge = aliveEdge(alive);
+  const alike = alive && edge !== 0 ? pool.filter((p) => inPlay(p.alive) && band(aliveEdge(p.alive)) === band(edge)) : null;
+  const seen = alike ? { won: alike.filter((p) => p.outcome === "yes").length, of: alike.length } : null;
+  return { chance, use, rows: taught.length, guard, last: last ? last.outcome : null, alive, seen };
 }
 
 export interface Decided { pick: Side; sure: number; why: string; turned: boolean }
 
 /** What chat hears when the channel's last result is what backs a turn. */
 export const LAST_WHY: Record<Side, string> = { yes: "happened last time", no: "didn't happen last time" };
+
+/**
+ * What chat hears when the players alive back a turn in CS2's round: the
+ * count, as it read them and as teams so placed did on the times it learned
+ * from ("4v2, teams 2 players up won 85 of 96 times"), or "" where nobody was
+ * up or down, too few were seen, or most went the other way. Made from the
+ * results, never written by a model.
+ */
+export function aliveWhy(l: Pick<Learned, "alive" | "seen"> | null, pick: Side): string {
+  const a = l?.alive, s = l?.seen;
+  const edge = aliveEdge(a);
+  if (!a || !s || edge === 0 || s.of < ALIVE_SAY_MIN || (pick === "yes" ? s.won * 2 <= s.of : s.won * 2 >= s.of)) return "";
+  const n = Math.abs(edge);
+  return `${a.ours}v${a.theirs}, teams ${n >= 3 ? "3+ players" : n === 2 ? "2 players" : "a player"} ${edge > 0 ? "up" : "down"} won ${s.won} of ${s.of} times`;
+}
 
 /**
  * What oddie says: the reader's call, or where what it learned has proven
@@ -235,6 +322,6 @@ export function oddieDecides(reader: { pick: Side; sure: number; why: string }, 
   const pick: Side = c > 0.5 ? "yes" : c < 0.5 ? "no" : reader.pick;
   const sure = Math.max(c, 1 - c);
   if (pick === reader.pick) return { ...own, sure };
-  const why = recordWhy(record, pick) || (learned.last === pick ? LAST_WHY[pick] : "");
+  const why = aliveWhy(learned, pick) || recordWhy(record, pick) || (learned.last === pick ? LAST_WHY[pick] : "");
   return why ? { pick, sure, why, turned: true } : own;
 }

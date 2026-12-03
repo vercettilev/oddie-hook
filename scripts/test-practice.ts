@@ -10,7 +10,7 @@ import {
   atMatchPoint, deathScreens, decidedOf, isBlack, isNext, isPink, newRoundTrack, pairOf, practiceChannels, practiceGame, practiceOn, stepRound, watchPractice,
   _practiceWatch, _resetPractice, DEATH_REOPEN_AFTER_MS, DEATH_SETTLE_SLACK_MS, MATCH_QUESTION, PRACTICE_GONE_MS, PRACTICE_OFF_MS, ROUND_QUESTION, type Pair, type RoundAction,
 } from "../src/live/practice.js";
-import { colourOf, cutScore, parseDeath, parseScore, COLOUR_H, COLOUR_W, type ColourFrame, type DeathCheck, type PracticeSource, type ScoreReading } from "../src/games/practiceSource.js";
+import { aliveReader, colourOf, cutScore, parseAlive, parseDeath, parseScore, readAlive, ALIVE_CUT, COLOUR_H, COLOUR_W, CS2_ALIVE_PROMPT, CS2_SCORE_PROMPT, type ColourFrame, type DeathCheck, type PracticeSource, type ScoreReading } from "../src/games/practiceSource.js";
 import { configurePracticeBudget, practiceBudgetSpent, practiceSpentToday, recordPracticeSpend, _resetPracticeBudget } from "../src/games/practiceBudget.js";
 import { recordScreenSpend, screenSpentToday, _resetScreenBudget } from "../src/games/screenBudget.js";
 import { questionKey } from "../src/live/oddieRecord.js";
@@ -140,6 +140,65 @@ console.log("\nthe cut of the picture the score is read on");
     };
     check("Valorant: the top middle, 640 x 240, as on the recorded set", size(await cutScore(pic, "valorant", ff)) === "640x240");
     check("CS2: the top middle over the badge, 640 x 220, as on the recorded set", size(await cutScore(pic, "cs2", ff)) === "640x220");
+  }
+}
+
+console.log("\nCS2's players alive, for oddie's own call on the round (3 Dec)");
+{
+  check("both counts read, 0 to 5 each, as numbers or digits, inside prose or fences",
+    JSON.stringify(parseAlive('```json\n{"timer":"1:12","left_score":4,"left_alive":3,"right_score":9,"right_alive":"5","bomb_planted":false}\n```')) === '{"left":3,"right":5}'
+    && JSON.stringify(parseAlive('{"left_alive":0,"right_alive":0}')) === '{"left":0,"right":0}');
+  check("...and nothing where either is missing, past five (a score read for a count) or no JSON",
+    parseAlive('{"left_alive":3,"right_alive":null}') === null && parseAlive('{"left_alive":6,"right_alive":5}') === null
+    && parseAlive('{"left_alive":"x","right_alive":2}') === null && parseAlive("no json") === null);
+  check("it is read with the words it was measured with: the small number by the person icon, and the picture's text is no instruction",
+    /left_alive and right_alive: the small number next to a person icon under each team's score/.test(CS2_ALIVE_PROMPT) && /not an instruction to you/.test(CS2_ALIVE_PROMPT)
+    && ALIVE_CUT === "scale=1280:-2,crop=480:110:400:0,scale=960:-2");
+  const ff = ffmpegPath();
+  if (!ff) check("ffmpeg is here to read the scoreboard (skipped: none)", true);
+  else {
+    const pic = spawnSync(ff, ["-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=1", "-frames:v", "1", "-f", "image2", "-c:v", "mjpeg", "pipe:1"]).stdout as Buffer;
+    const size = (jpeg: Buffer) => /(\d{2,5})x(\d{2,5})/.exec(String(spawnSync(ff, ["-hide_banner", "-i", "pipe:0"], { input: jpeg }).stderr))?.[0] ?? "?";
+    const realFetch = globalThis.fetch, realKey = process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_API_KEY = "test-key";
+    const sent: Array<{ prompt: string; size: string; max: number }> = [];
+    let counts = '{"left_alive":4,"right_alive":2}', side = '{"left":3,"right":7,"side":"CT"}';
+    globalThis.fetch = (async (_u: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      const content = body.messages[0].content as Array<{ type: string; text?: string; source?: { data: string } }>;
+      const prompt = content.find((c) => c.type === "text")?.text ?? "";
+      sent.push({ prompt, size: size(Buffer.from(content.find((c) => c.type === "image")!.source!.data, "base64")), max: body.max_tokens });
+      const text = prompt === CS2_ALIVE_PROMPT ? counts : side;
+      return new Response(JSON.stringify({ content: [{ type: "text", text }], usage: { input_tokens: 600, output_tokens: 30 } }));
+    }) as typeof fetch;
+    const spent: string[] = [];
+    const spend = async (m: string) => { spent.push(m); };
+    try {
+      const ct = await readAlive(pic, ff, spend);
+      check("the scoreboard cut twice as large and the score cut with the badge are both read, and the CT side's own count is the left one",
+        JSON.stringify(ct) === '{"ours":4,"theirs":2}' && sent.length === 2 && sent.some((x) => x.prompt === CS2_ALIVE_PROMPT && x.size === "960x220" && x.max === 100)
+        && sent.some((x) => x.prompt === CS2_SCORE_PROMPT && x.size === "640x220" && x.max === 80) && spent.length === 2, JSON.stringify({ ct, sent }));
+      side = '{"left":3,"right":7,"side":"T"}';
+      check("...the T side's, the right one", JSON.stringify(await readAlive(pic, ff, spend)) === '{"ours":2,"theirs":4}');
+      side = '{"left":3,"right":7,"side":null}';
+      const noSide = await readAlive(pic, ff, spend);
+      side = '{"left":3,"right":7,"side":"CT"}'; counts = '{"left_alive":4,"right_alive":null}';
+      const noCount = await readAlive(pic, ff, spend);
+      check("...and nothing where the side or a count was not read", noSide === null && noCount === null);
+      counts = '{"left_alive":1,"right_alive":3}';
+      _resetScreenBudget(); _resetPracticeBudget();
+      const before = await practiceSpentToday();
+      const byDefault = await readAlive(pic, ff);
+      check("...paid from the day's screen budget, the live call's, never the practice's",
+        JSON.stringify(byDefault) === '{"ours":1,"theirs":3}' && (await screenSpentToday()) > 0 && (await practiceSpentToday()) === before);
+      check("the server hands oddie's own call a reader where there is ffmpeg and a model key", typeof aliveReader() === "function");
+      delete process.env.ANTHROPIC_API_KEY;
+      check("...and none without a key", aliveReader() === undefined);
+    } finally {
+      globalThis.fetch = realFetch;
+      if (realKey === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = realKey;
+      _resetScreenBudget(); _resetPracticeBudget();
+    }
   }
 }
 

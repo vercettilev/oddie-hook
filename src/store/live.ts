@@ -19,7 +19,7 @@ import { botStateGet, botStateSet, storeDb, storeSchema, STORE_PERSISTENT } from
 /** Where an X or YouTube channel's own !markets answer is kept (marketsOn). */
 const marketsOptKey = (platform: Platform, channelId: string): string => `live_markets:${platform}:${channelId}`;
 import { pointsAt, weekStart, type CallerRecord, type LiveCall, type LiveStore, type OddieCall, type OddieMore, type Platform, type PracticeOpen, type Repeat, type Side, type Tally, type Winner } from "../live/calls.js";
-import type { PastCall } from "../live/oddieRecord.js";
+import type { Alive, PastCall } from "../live/oddieRecord.js";
 
 const DDL = `
 CREATE TABLE IF NOT EXISTS live_channel (
@@ -126,6 +126,11 @@ ALTER TABLE live_call ADD COLUMN IF NOT EXISTS oddie_record text;
 -- oddie_sure is then how sure oddie was of the side it said.
 ALTER TABLE live_call ADD COLUMN IF NOT EXISTS oddie_read real;
 ALTER TABLE live_call ADD COLUMN IF NOT EXISTS oddie_learned real;
+-- CS2's round (3 Dec, src/live/oddieLearn.ts readsAlive): the players alive on
+-- the streamer's side and on the other in the picture oddie called on, where
+-- the scoreboard was read. What its learning weighs beside the reader's chance.
+ALTER TABLE live_call ADD COLUMN IF NOT EXISTS oddie_alive_ours smallint;
+ALTER TABLE live_call ADD COLUMN IF NOT EXISTS oddie_alive_theirs smallint;
 CREATE UNIQUE INDEX IF NOT EXISTS live_call_match_idx ON live_call (platform, channel_id, match_id) WHERE match_id IS NOT NULL;
 -- The picture a call was settled on, kept so anybody can see what oddie saw
 -- (Lev, 27 Oct, after Dibs asked how a settle can be checked): one per call.
@@ -1087,7 +1092,7 @@ export async function keepOddieCall(callId: string, pick: Side, why: string, mor
   const share = (x: number | null | undefined) => (typeof x === "number" && Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : null);
   const kept: OddieMore = {
     sure: share(more.sure), full: short(more.full, 200), model: short(more.model, 80), game: short(more.game, 120),
-    read: share(more.read), learned: share(more.learned),
+    read: share(more.read), learned: share(more.learned), alive: aliveOf(more.alive?.ours, more.alive?.theirs),
   };
   if (!STORE_PERSISTENT) {
     const c = memCalls.get(callId);
@@ -1098,10 +1103,17 @@ export async function keepOddieCall(callId: string, pick: Side, why: string, mor
   }
   await schema();
   const { rowCount } = await storeDb().query(
-    `UPDATE live_call SET oddie_pick = $2, oddie_why = $3, oddie_sure = $4, oddie_full = $5, oddie_model = $6, oddie_game = $7, oddie_read = $8, oddie_learned = $9
+    `UPDATE live_call SET oddie_pick = $2, oddie_why = $3, oddie_sure = $4, oddie_full = $5, oddie_model = $6, oddie_game = $7, oddie_read = $8, oddie_learned = $9,
+            oddie_alive_ours = $10, oddie_alive_theirs = $11
       WHERE id = $1 AND oddie_pick IS NULL AND locked_at IS NULL AND settled_at IS NULL AND canceled_at IS NULL`,
-    [callId, pick, text, kept.sure, kept.full, kept.model, kept.game, kept.read, kept.learned]);
+    [callId, pick, text, kept.sure, kept.full, kept.model, kept.game, kept.read, kept.learned, kept.alive?.ours ?? null, kept.alive?.theirs ?? null]);
   return (rowCount ?? 0) > 0;
+}
+
+/** Players alive on each side, kept only as a team can have them: both whole numbers from 0 to 5. */
+export function aliveOf(ours: unknown, theirs: unknown): Alive | null {
+  const ok = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 5;
+  return ok(ours) && ok(theirs) ? { ours, theirs } : null;
 }
 
 /** Keeps the picture oddie made its own call on (src/live/screenCalls.ts): the
@@ -1148,17 +1160,18 @@ export async function settledCalls(q: { limit: number; channel?: { platform: Pla
       out.push({ id: c.id, platform: c.platform, channelId: c.channelId, name: ch?.name || null, slug: ch?.slug ?? null, question: c.question,
         outcome: c.outcome, openedAt: c.openedAt, settledAt: c.settledAt, matchId: c.matchId, oddie: c.oddie?.pick ?? null,
         sure: c.oddieMore?.sure ?? null, game: c.oddieMore?.game ?? null, model: c.oddieMore?.model ?? null,
-        hadRecord: false, read: share(c.oddieMore?.read), learned: share(c.oddieMore?.learned), yes: t.yes, no: t.no });
+        hadRecord: false, read: share(c.oddieMore?.read), learned: share(c.oddieMore?.learned), alive: c.oddieMore?.alive ?? null, yes: t.yes, no: t.no });
     }
     return out.sort((a, b) => b.settledAt - a.settledAt || Number(b.id) - Number(a.id)).slice(0, max);
   }
   await schema();
   type Row = { id: string; platform: Platform; channel_id: string; question: string; outcome: Side; opened_at: Date; settled_at: Date;
     match_id: string | null; oddie_pick: string | null; oddie_sure: number | null; oddie_game: string | null; oddie_model: string | null;
-    oddie_read: number | null; oddie_learned: number | null; had_record: boolean; slug: string | null; name: string | null; yes: number; no: number };
+    oddie_read: number | null; oddie_learned: number | null; oddie_alive_ours: number | null; oddie_alive_theirs: number | null;
+    had_record: boolean; slug: string | null; name: string | null; yes: number; no: number };
   const { rows } = await storeDb().query<Row>(
     `SELECT c.id, c.platform, c.channel_id, c.question, c.outcome, c.opened_at, c.settled_at, c.match_id,
-            c.oddie_pick, c.oddie_sure, c.oddie_game, c.oddie_model, c.oddie_read, c.oddie_learned,
+            c.oddie_pick, c.oddie_sure, c.oddie_game, c.oddie_model, c.oddie_read, c.oddie_learned, c.oddie_alive_ours, c.oddie_alive_theirs,
             (c.oddie_record IS NOT NULL) AS had_record, ch.slug, ch.name,
             count(p.*) FILTER (WHERE p.side = 'yes')::int AS yes, count(p.*) FILTER (WHERE p.side = 'no')::int AS no
        FROM live_call c
@@ -1175,7 +1188,8 @@ export async function settledCalls(q: { limit: number; channel?: { platform: Pla
     openedAt: new Date(r.opened_at).getTime(), settledAt: new Date(r.settled_at).getTime(), matchId: r.match_id,
     oddie: r.oddie_pick === "yes" || r.oddie_pick === "no" ? r.oddie_pick : null,
     sure: typeof r.oddie_sure === "number" ? r.oddie_sure : null, game: r.oddie_game, model: r.oddie_model,
-    hadRecord: r.had_record === true, read: share(r.oddie_read), learned: share(r.oddie_learned), yes: r.yes, no: r.no,
+    hadRecord: r.had_record === true, read: share(r.oddie_read), learned: share(r.oddie_learned),
+    alive: aliveOf(r.oddie_alive_ours, r.oddie_alive_theirs), yes: r.yes, no: r.no,
   }));
 }
 

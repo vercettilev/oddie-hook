@@ -97,7 +97,10 @@
  * reader's call only where it has been the better guess lately
  * (src/live/oddieLearn.ts). Each call keeps the picture, the reader's own
  * chance, the learned one, what oddie said and the model that read it: what
- * the next call learns from, and what the two are measured on.
+ * the next call learns from, and what the two are measured on. In CS2's
+ * round the same picture's scoreboard is read too, for the players alive on
+ * each side (src/live/oddieLearn.ts WHO IS STILL ALIVE): asked beside the
+ * reader, kept with the call, and never what holds the call up.
  *
  * WHAT IT NEVER DOES. It never looks in the first minute of a call, so the
  * last match's result screen, still up when the next call opens, cannot
@@ -111,7 +114,7 @@ import { personFixOutage } from "../inference.js";
 import { callScope, deathWindowOf, roundNotMatch, statRule } from "../games/screen.js";
 import { isRoomCall, oddieCalled, screenGivesUp, settleOnScreen, settleWindowOut, type LiveCall, type LiveDeps, type Platform } from "./calls.js";
 import { recordFor, recordOn, RECORD_READS_ELSEWHERE, RECORD_READS_HERE, type PastCall } from "./oddieRecord.js";
-import { chanceOf, learnFor, oddieDecides } from "./oddieLearn.js";
+import { chanceOf, learnFor, oddieDecides, readsAlive } from "./oddieLearn.js";
 
 /** How often an open room call's picture is read: a result screen does not stay up long. */
 export const SCREEN_EVERY_MS = 4_000;
@@ -465,19 +468,24 @@ async function ownCallOnce(deps: LiveDeps, source: NonNullable<LiveDeps["screen"
     const jpeg = await source.grab(call.platform, call.channelId);
     if (!jpeg) return;
     const game = gameAt.get(keyOf(call))?.game ?? null;
+    // CS2's round: the players alive are read off the same picture, beside the reader's call.
+    const alive = source.alive && readsAlive(call.question, [name], game)
+      ? source.alive(jpeg).catch((e) => { deps.log("screen: players alive not read", { id: call.id, err: (e as Error).message.slice(0, 200) }); return null; })
+      : Promise.resolve(null);
     // The results are read while the reader looks: chat never waits on them.
-    const [p, past] = await Promise.all([source.pick!(jpeg, call.question, name, game), pastOf(deps, call, game)]);
+    const [p, past, a] = await Promise.all([source.pick!(jpeg, call.question, name, game), pastOf(deps, call, game), alive]);
     // The reader has answered: it is never asked this call again, whatever it said.
     ownTries.set(call.id, ODDIE_CALL_TRIES);
     const read = p ? chanceOf(p.pick, p.sure) : null;
-    const learned = p && past ? learnFor(call, [name], game, past, read!) : null;
+    const learned = p && past ? learnFor(call, [name], game, past, read!, { alive: a }) : null;
     const said = p ? oddieDecides(p, learned, past ? recordFor(call, [name], game, past) : null) : null;
     deps.log("screen pick", { platform: call.platform, channel: call.channelId, id: call.id, pick: p?.pick ?? null, sure: p?.sure ?? null, why: p?.why ?? null, full: p?.full ?? null,
+      ...(a ? { alive: `${a.ours}v${a.theirs}` } : {}),
       learned: learned ? { chance: Math.round(learned.chance * 1000) / 1000, use: learned.use, rows: learned.rows, guard: learned.guard.calls } : null,
       said: said ? { pick: said.pick, sure: Math.round(said.sure * 1000) / 1000, why: said.why, turned: said.turned } : null });
     if (!p || !said) return;
     const kept = await oddieCalled(call, said.pick, said.why, deps,
-      { sure: said.sure, full: p.full ?? null, model: p.model ?? null, game, read, learned: learned?.chance ?? null });
+      { sure: said.sure, full: p.full ?? null, model: p.model ?? null, game, read, learned: learned?.chance ?? null, alive: a });
     // The picture it went by is kept after the line is said: chat never waits on it.
     if (kept && deps.store.saveOddieFrame) {
       await deps.store.saveOddieFrame(call.id, jpeg).catch((e) => deps.log("oddie's frame not kept", { id: call.id, err: (e as Error).message.slice(0, 200) }));
