@@ -44,7 +44,8 @@ import { SCREEN_TICK_MS, watchScreens } from "./live/screenCalls.js";
 import { PRACTICE_TICK_MS, practiceChannels, practiceOn, watchPractice } from "./live/practice.js";
 import { practiceSource } from "./games/practiceSource.js";
 import { configurePracticeBudget, practiceDailyUsd } from "./games/practiceBudget.js";
-import { allStandings, callerRecord, callsBetween, channelById, liveStore, showcaseCalls, streaksFor, type ShowcaseCall } from "./store/live.js";
+import { allStandings, callerRecord, callsBetween, channelById, lastSettledCall, liveStore, showcaseCalls, streaksFor, type ShowcaseCall } from "./store/live.js";
+import { callStrip } from "./live/landingStrip.js";
 import { probePriceSource } from "./live/priceCall.js";
 import { startTgLogin, askTgLogin, confirmTgLogin, tgLoginStatus, describeBrowser } from "./telegram/login.js";
 import { marketsPaying } from "./opener.js";
@@ -606,6 +607,28 @@ async function renderLanding(): Promise<string> {
       return "";   // a read that failed is not a product with nothing in it
     }
   })();
+
+  /* A CALL IN THE STRIP WHEN NO MARKET IS CLOSING (Lev, 3 Dec: show that Oddie
+     is in use, subtly, never as a count). The hero's strip falls back to a
+     call taking answers on a connected stream, or else the call Oddie settled
+     last, for a day after it settled (src/live/landingStrip.ts). Never one of
+     the house's own channels; a failed read leaves the strip empty, as before. */
+  if (!liveStrip) {
+    liveStrip = await (async (): Promise<string> => {
+      try {
+        const now = Date.now();
+        const { live } = await showcaseCalls();
+        if (live) {
+          return callStrip({ id: live.id, platform: live.platform, slug: live.slug, name: live.name, question: live.question,
+            outcome: null, settledAt: null }, APP_BASE_URL, now);
+        }
+        const last = await lastSettledCall();
+        return last ? callStrip(last, APP_BASE_URL, now) : "";
+      } catch {
+        return "";
+      }
+    })();
+  }
 
   /* A LIVE CALL ON THE FRONT DOOR (Lev, 3 Nov, after CRSH, whose front door
      is a live stream with a live question on it). While a streamer's channel

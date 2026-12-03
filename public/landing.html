@@ -1164,7 +1164,10 @@
 
   /* =================================================== THE LIVE STRIP ==
      One line under the hero doors: the next market to close, ticking. Drawn
-     by the server only when one closes inside 48 hours; otherwise nothing. */
+     by the server only when one closes inside 48 hours. Otherwise a call
+     (Lev, 3 Dec): one taking answers on a connected stream, or the last one
+     Oddie settled, for a day after (src/live/landingStrip.ts). Never a count;
+     with none of the three, nothing. */
   .live{position:relative;z-index:6;display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px 12px;
     margin-top:22px;padding:10px 16px;background:var(--ink);color:var(--cream);text-decoration:none;
     border:3px solid var(--ink);box-shadow:5px 6px 0 var(--pink);rotate:-.6deg;max-width:100%;
@@ -1176,6 +1179,11 @@
   .live__t{font-family:var(--mono);font-size:13px;color:var(--yellow);font-variant-numeric:tabular-nums}
   .live__go{font-family:var(--mono);font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}
   .live__go i{font-style:normal;color:var(--yellow)}
+  /* A call's strip says where it is after the question, in the strip's quiet type. */
+  .live__at{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:12px;opacity:.78}
+  .live__at .mk{flex:none}
+  /* The hero's pink star sits where the strip lands (it was drawn over "See how"); with a strip, the strip is the mark. */
+  .A__hero:has(.live)::after{display:none}
 
   /* =================================================== THE LIVE CARDS ==
      Biggest pool and closing soon, side by side; the second wears pink and

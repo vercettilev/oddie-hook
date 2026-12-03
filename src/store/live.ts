@@ -976,6 +976,33 @@ export async function showcaseCalls(): Promise<{ live: ShowcaseCall | null; sett
   return { live: open.rows[0] ? await card(open.rows[0]) : null, settled: read.rows[0] ? await card(read.rows[0]) : null };
 }
 
+/** THE FRONT DOOR'S LAST SETTLED CALL (src/live/landingStrip.ts): the call settled most recently on a
+ *  connected channel, of any kind (a price call has no frame, unlike showcaseCalls' settled one), never
+ *  canceled, never on one of the house's own channels. */
+export async function lastSettledCall(): Promise<{ id: string; platform: Platform; slug: string; name: string | null;
+  question: string; outcome: Side; settledAt: number } | null> {
+  if (!STORE_PERSISTENT) {
+    const c = [...memCalls.values()]
+      .filter((x) => x.settledAt !== null && x.outcome !== null && x.canceledAt === null)
+      .filter((x) => { const ch = memChannels.get(ck(x.platform, x.channelId)); return !!ch && ch.active && !isHouse(ch.slug); })
+      .sort((a, b) => b.settledAt! - a.settledAt!)[0];
+    if (!c) return null;
+    const ch = memChannels.get(ck(c.platform, c.channelId))!;
+    return { id: c.id, platform: c.platform, slug: ch.slug, name: ch.name || null, question: c.question, outcome: c.outcome!, settledAt: c.settledAt! };
+  }
+  await schema();
+  const { rows } = await storeDb().query<{ id: string; platform: Platform; slug: string; name: string | null; question: string;
+    outcome: Side; settled_at: Date }>(
+    `SELECT c.id, c.platform, ch.slug, ch.name, c.question, c.outcome, c.settled_at
+       FROM live_call c JOIN live_channel ch ON ch.platform = c.platform AND ch.channel_id = c.channel_id
+      WHERE c.settled_at IS NOT NULL AND c.outcome IS NOT NULL AND c.canceled_at IS NULL AND ch.active
+        AND lower(ch.slug) <> ALL($1::text[])
+      ORDER BY c.settled_at DESC LIMIT 1`, [houseAccounts()]);
+  const r = rows[0];
+  return r ? { id: String(r.id), platform: r.platform, slug: r.slug, name: r.name, question: r.question, outcome: r.outcome,
+    settledAt: new Date(r.settled_at).getTime() } : null;
+}
+
 /** THE MORNING SUMMARY'S CALLS (src/live/dailyDigest.ts): every call opened
  *  in [since, until), with its channel, who opened it, its answers and how it
  *  ended. */
