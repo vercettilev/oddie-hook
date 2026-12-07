@@ -21,13 +21,60 @@ arithmetic over published candles. Settlement is the distribution.
 - In production: X since 20 September 2026, Telegram since 26 September, Kick since 29 September
 - Program: [`3SYG7hzQBYGc853BGTxcBtTLefESaP9DqP5aHbvgnYsu`](https://explorer.solana.com/address/3SYG7hzQBYGc853BGTxcBtTLefESaP9DqP5aHbvgnYsu) on Solana mainnet
 
-**Long Tail hackathon (CoinGecko API and Superteam, 1 to 15 Dec 2026).** New since
-1 Dec: a stream's chat can call any Solana token by cashtag or address, oddie
-settles it off the token's own pool candles from the CoinGecko API, and
-`!check <token>` gives anybody a token's card in plain words. What changed, how
-CoinGecko and Solana are used, and a terminal demo: [LONG-TAIL.md](LONG-TAIL.md).
+## New for the Long Tail hackathon: any Solana token, called in a stream's chat
+
+Built since 1 Dec 2026 for Long Tail (CoinGecko API and Superteam), on top of the
+live chat engine oddie already had. Until then a chat's price calls read Binance,
+so a memecoin stream could not call the tokens it trades. Every commit since:
+[801e828...main](https://github.com/vercettilev/oddie-hook/compare/801e828...main).
+
+1. **Any Solana token, by cashtag or address.** A mod types
+   `!call will $POPCAT close the next 5m candle green?`, the chat answers `!yes`
+   or `!no`, and oddie settles it by itself.
+2. **The right token.** One search for POPCAT returned two fakes that claimed over
+   $200M of liquidity each and had traded about $1,100 in a day. oddie goes by what
+   really trades, and writes the token's address into the call.
+3. **`!check <token>`** gives anybody in the chat the token's card in plain words,
+   so nobody has to be a trader to read it.
 
 ![A live Twitch call oddie settled off CoinGecko on 2 Dec 2026: will $PENGU close the next 5m candle green? NO, the candle opened 0.00446013 and closed 0.00445984](docs/long-tail/call-card.png)
+
+![The same call's page on app.oddie.fun, with "Price data by CoinGecko" under the card](docs/long-tail/call-page.jpg)
+
+### How CoinGecko API is used
+
+Every token call and every `!check` card is read from it; without it there is no
+token call. The code is [`src/price/coingecko.ts`](src/price/coingecko.ts).
+
+| Endpoint | What oddie does with it |
+| --- | --- |
+| `/onchain/search/pools` | Finds the token a cashtag means, by what trades, and the pool to read it from |
+| `/onchain/networks/solana/tokens/{address}` | Reads a token named by its address |
+| `/onchain/networks/solana/tokens/{address}/info` | `!check`: can its creator still mint or freeze, how much the top 10 wallets hold |
+| `/onchain/networks/solana/pools/{pool}/ohlcv/...` | Settles every call: a candle's open and close, a high or a low, the price at a moment |
+| `/onchain/networks/solana/pools/{pool}/trades` | Tells whether the pool's numbers are all in before a result is read |
+
+### How Solana is used
+
+- The tokens are Solana tokens. A call is pinned to the token's mint address and
+  read off a Solana DEX pool.
+- `!oddie <claim>` in the same chats opens a real money market in SOL on oddie's own
+  program, [`3SYG7hzQBYGc853BGTxcBtTLefESaP9DqP5aHbvgnYsu`](https://explorer.solana.com/address/3SYG7hzQBYGc853BGTxcBtTLefESaP9DqP5aHbvgnYsu).
+  A market on a token's price settles from that token's onchain candles.
+
+### Try it without a stream
+
+Node 20 or later. No key is needed; with one, put it in `.env`.
+
+```bash
+npm install
+cp .env.example .env
+npm run demo:long-tail
+```
+
+Then type `!check $POPCAT`, or `!call will $POPCAT close the next 1m candle green?`
+and answer it with `@anna !yes`. A recorded session, the rules and the limits are in
+[LONG-TAIL.md](LONG-TAIL.md).
 
 ## It has run end to end, unattended
 
