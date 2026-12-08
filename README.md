@@ -73,8 +73,8 @@ npm run demo:long-tail
 ```
 
 Then type `!check $POPCAT`, or `!call will $POPCAT close the next 1m candle green?`
-and answer it with `@anna !yes`. A recorded session, the rules and the limits are in
-[LONG-TAIL.md](LONG-TAIL.md).
+and answer it with `@anna !yes`. A tokenized stock works the same way: `!check $TSLAx`.
+A recorded session, the rules and the limits are in [LONG-TAIL.md](LONG-TAIL.md).
 
 ## It has run end to end, unattended
 
