@@ -171,5 +171,16 @@ console.log("\nGEOBLOCK_LIST_VERIFIED: the legal sign-off gate");
   check("the US is not in the restricted set", !isRestrictedLocation("US", null));
 }
 
+console.log("\nOPERATOR block: Türkiye, enforced on the community surface");
+{
+  const { isOperatorBlocked, OPERATOR_BLOCKED_COUNTRIES } = await import("../src/geo/restrictedRegions.js");
+  check("TR is operator-blocked", isOperatorBlocked("TR") && isOperatorBlocked("tr"));
+  check("an ordinary country is not", !isOperatorBlocked("DE") && !isOperatorBlocked("US"));
+  check("an unresolved country is not (community stays open, as before)", !isOperatorBlocked(null));
+  check("the operator block does not touch the counsel-verified list", !RESTRICTED_COUNTRIES.has("TR") && OPERATOR_BLOCKED_COUNTRIES.has("TR"));
+  const viaHeader = resolveClientCountry(fakeReq(viaCf({ "cf-ipcountry": "TR" }), "203.0.113.1"));
+  check("a Cloudflare TR request resolves to a blocked country", isOperatorBlocked(viaHeader.country), JSON.stringify(viaHeader));
+}
+
 console.log(failures === 0 ? "\nall geo checks passed.\n" : `\n${failures} geo check(s) FAILED.\n`);
 process.exit(failures === 0 ? 0 : 1);

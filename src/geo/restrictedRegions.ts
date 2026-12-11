@@ -206,3 +206,23 @@ export function venueRealMoneyAllowed(loc: { country: string | null; region: str
   if (loc.restricted) return false;                  // fail-closed on unresolved, inherited
   return !isVenueRestrictedLocation(loc.country, loc.region);
 }
+
+/**
+ * OPERATOR BLOCK — a business decision by Lev, NOT part of the counsel-verified
+ * list above, so it does not touch GEOBLOCK_LIST_VERIFIED. Unlike REGIME 1's
+ * observe-only baseline, this one IS enforced on the community real-money
+ * surface: no new stake and no buying a listed position from these countries.
+ * Getting money out (claims, refunds, selling a position you already hold)
+ * stays open, so nobody's funds are trapped.
+ *
+ * TR added 2026-12-11, after the Istanbul Chief Prosecutor's investigation
+ * that treats prediction markets as illegal betting (18 detained, 12 cities).
+ * Remove a country here only on Lev's explicit decision.
+ */
+export const OPERATOR_BLOCKED_COUNTRIES: ReadonlySet<string> = new Set([
+  "TR", // Türkiye
+]);
+
+export function isOperatorBlocked(country: string | null): boolean {
+  return !!country && OPERATOR_BLOCKED_COUNTRIES.has(country.toUpperCase());
+}

@@ -91,6 +91,7 @@ import {
 import type { MarketRead, OnChainMarketState } from "./chain/oddieChain.js";
 import { bookFeeAfterResolve, type FeeBookDeps } from "./feeLedger.js";
 import { resolveClientCountry } from "./geo/resolveClientCountry.js";
+import { isOperatorBlocked } from "./geo/restrictedRegions.js";
 import { clientIp, edgeLockedOut, edgeMisconfigured, takeStamp, viaCloudflare } from "./net/edge.js";
 import { landingVisit } from "./net/landingVisit.js";
 import { GEOBLOCK_LIST_VERIFIED } from "./geo/restrictedRegions.js";
@@ -5504,6 +5505,21 @@ const realStakesReady = isChainEnabled() && GEOBLOCK_LIST_VERIFIED;
  *     that function exists so a future Polymarket path fails loudly instead
  *     of silently inheriting "open to all" from the community regime.
  */
+/** The one ENFORCED geo rule on the community surface: Lev's operator block
+ *  (OPERATOR_BLOCKED_COUNTRIES, today Türkiye). Blocks putting money IN (a new
+ *  stake, buying a listed position); never blocks taking money OUT. */
+function operatorBlockedCountry(req: express.Request): string | null {
+  const geo = resolveClientCountry(req);
+  return isOperatorBlocked(geo.country) ? geo.country : null;
+}
+function refuseIfOperatorBlocked(req: express.Request, res: express.Response): boolean {
+  const country = operatorBlockedCountry(req);
+  if (!country) return false;
+  console.log(JSON.stringify({ evt: "geo_block", regime: "operator", country, path: req.path }));
+  res.status(451).json({ ok: false, error: "not available in your country", reason: "geo-blocked" });
+  return true;
+}
+
 function noteGeoForCommunity(req: express.Request): void {
   const geo = resolveClientCountry(req);
   if (geo.restricted) {
@@ -5537,8 +5553,10 @@ app.get("/api/chain/status", (req, res) => {
   // never rewritten, so a change here can never reprice an open pool -- which
   // is exactly why the page must read it from the server rather than print a
   // constant that will drift.
+  const blockedCountry = operatorBlockedCountry(req);
   res.json({
-    enabled: realStakesReady, cluster: cluster(),
+    enabled: realStakesReady && !blockedCountry, cluster: cluster(),
+    ...(blockedCountry ? { geoBlocked: true } : {}),
     creatorFeeBps: CREATOR_FEE_BPS_REAL, protocolFeeBps: PROTOCOL_FEE_BPS_REAL,
   });
 });
@@ -5628,6 +5646,7 @@ if (realStakesReady) {
     // its OWN gate (geoRegimeVenueUnavailable) rather than resurrecting this
     // one, because the venue list is stricter and differently shaped.
     noteGeoForCommunity(req);
+    if (refuseIfOperatorBlocked(req, res)) return;
     const slug = String(req.body?.slug ?? "");
     const userPubkey = String(req.body?.userPubkey ?? "");
     const side = req.body?.side;
@@ -5987,6 +6006,7 @@ if (realStakesReady) {
   });
 
   app.post("/api/chain/listing/take", async (req, res) => {
+    if (refuseIfOperatorBlocked(req, res)) return;
     const slug = String(req.body?.slug ?? "");
     const sellerPubkey = String(req.body?.sellerPubkey ?? "");
     const buyerPubkey = String(req.body?.buyerPubkey ?? "");
