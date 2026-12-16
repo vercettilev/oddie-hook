@@ -91,6 +91,7 @@ import {
 import type { MarketRead, OnChainMarketState } from "./chain/oddieChain.js";
 import { bookFeeAfterResolve, type FeeBookDeps } from "./feeLedger.js";
 import { resolveClientCountry } from "./geo/resolveClientCountry.js";
+import { turkeySiteBlock } from "./geo/siteAccess.js";
 import { isOperatorBlocked } from "./geo/restrictedRegions.js";
 import { clientIp, edgeLockedOut, edgeMisconfigured, takeStamp, viaCloudflare } from "./net/edge.js";
 import { landingVisit } from "./net/landingVisit.js";
@@ -154,6 +155,9 @@ app.use((req, res, next) => {
   const problem = edgeMisconfigured();
   if (problem) console.error(`[edge] ${problem}`);
 }
+
+// Country deny runs before host redirects, public files, pages and all APIs.
+app.use(turkeySiteBlock(resolveClientCountry));
 
 /** How this request reached us, for checking the Cloudflare setup from a
  *  browser: "cloudflare" when the zone stamped it, "direct" when it went

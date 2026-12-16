@@ -90,5 +90,74 @@ console.log("\nedgeLockedOut: the Cloudflare-only switch");
   process.env.ORIGIN_SECRET = prev;
 }
 
+console.log("\nSite-wide Türkiye block: before all routes");
+{
+  const { turkeySiteBlock } = await import("../src/geo/siteAccess.js");
+  const RAILWAY = "152.233.12.245";
+  const stamped = (country: string, extra: Record<string, string> = {}) =>
+    ({ [EDGE_HEADER]: STAMP, "cf-ipcountry": country, ...extra });
+
+  function probe(headers: Record<string, string>, fallback: string | null = null,
+                 path = "/", method = "GET") {
+    const r = Object.assign(req(RAILWAY, headers), { path, method });
+    let lookup = 0, passed = 0, status = 200, body = "";
+    const responseHeaders: Record<string, string> = {};
+    const res = {
+      status(n: number) { status = n; return this; },
+      set(k: string, v: string) { responseHeaders[k] = v; return this; },
+      type(_t: string) { return this; },
+      send(v: string) { body = v; return this; }
+    };
+    takeStamp(r); // as in server.ts
+    turkeySiteBlock(() => { lookup++; return { country: fallback }; })(
+      r, res as unknown as import("express").Response, () => { passed++; }
+    );
+    return { lookup, passed, status, body, responseHeaders };
+  }
+
+  for (const [method, path] of [
+    ["GET", "/"], ["HEAD", "/"], ["GET", "/markets"],
+    ["GET", "/app.js"], ["GET", "/api/edge"],
+    ["POST", "/api/chain/positions/prepare"], ["OPTIONS", "/api/edge"]
+  ]) {
+    const p = probe(stamped("tr"), null, path, method);
+    check(`TR ${method} ${path}: stopped before route`,
+      p.status === 403 && p.passed === 0 && p.lookup === 0
+      && p.responseHeaders["Cache-Control"] === "private, no-store" && !!p.body);
+  }
+  for (const cc of ["US", "GB", "DE", "NL", "JP", "AU", "CU", "IR", "KP"]) {
+    const p = probe(stamped(cc), "TR");
+    check(`${cc} is unchanged; no fallback when a country is known`,
+      p.passed === 1 && p.status === 200 && p.lookup === 0);
+  }
+  const missingOrUnknown: Record<string, string>[] = [
+    { [EDGE_HEADER]: STAMP },
+    stamped("XX"),
+    stamped("T1")
+  ];
+  for (const h of missingOrUnknown) {
+    const withoutIp = probe(h, "TR");
+    check("unknown with no real visitor IP: unchanged, no proxy lookup",
+      withoutIp.passed === 1 && withoutIp.lookup === 0);
+    const realIp = { ...h, "cf-connecting-ip": VISITOR };
+    const tr = probe(realIp, "TR");
+    check("unknown with real verified visitor IP resolving to TR: blocked", tr.status === 403 && tr.passed === 0 && tr.lookup === 1);
+    for (const cc of ["DE", null]) {
+      const other = probe(realIp, cc);
+      check("other or unresolved fallback: unchanged", other.passed === 1 && other.lookup === 1);
+    }
+  }
+  const untrusted: Record<string, string>[] = [
+    { "cf-ipcountry": "TR", "cf-connecting-ip": VISITOR },
+    { ...stamped("TR"), [EDGE_HEADER]: "wrong" },
+    {}
+  ];
+  for (const h of untrusted) {
+    const direct = probe(h, "TR");
+    check("unstamped request is unchanged and forged TR is ignored",
+      direct.passed === 1 && direct.lookup === 0);
+  }
+}
+
 console.log(failures === 0 ? "\nall edge checks passed.\n" : `\n${failures} edge check(s) FAILED.\n`);
 process.exit(failures === 0 ? 0 : 1);
