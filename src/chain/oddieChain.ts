@@ -1540,6 +1540,65 @@ export async function readPositions(
   return out;
 }
 
+/** What our program holds in one wallet's name. `deposit` is what the account
+ *  itself holds (its rent), paid back to the wallet when the account closes. */
+export interface WalletHoldings {
+  positions: Array<{ market: string; position: OnChainPosition; deposit: number }>;
+  /** Seats this wallet put up for sale. */
+  offers: Array<{ market: string; deposit: number }>;
+  /** Markets that name this wallet as their opener. */
+  opened: Array<{ market: string; state: OnChainMarketState }>;
+  /** Accounts that name the wallet and could not be decoded. */
+  unreadable: number;
+}
+
+/** Where a wallet's address sits in all three of our accounts: the 8-byte
+ *  discriminator, one other address, then Position.owner, Listing.seller or
+ *  Market.creator. Pinned against the IDL by test-geo-gate. */
+export const WALLET_OFFSET = 8 + 32;
+
+/**
+ * Everything a wallet has in this program, asked of the chain and not of our
+ * tables: one query finds every account that names it, however old. The
+ * profile's lists look at the newest 40 settled markets, which is right for a
+ * page and wrong for the only way out somebody has.
+ *
+ * Null when the chain could not be read, which is not "nothing".
+ */
+export async function holdingsOf(wallet: string): Promise<WalletHoldings | null> {
+  const c = await load();
+  if (!c) return null;
+  try {
+    const rows = await c.connection.getProgramAccounts(c.programId, {
+      filters: [{ memcmp: { offset: WALLET_OFFSET, bytes: wallet } }],
+    });
+    const out: WalletHoldings = { positions: [], offers: [], opened: [], unreadable: 0 };
+    const kinds = (["position", "listing", "market"] as const).map((kind) => {
+      const account = (c.program.account as any)[kind];
+      const name = account._idlAccount?.name ?? kind;
+      return { kind, name, coder: account.coder.accounts, disc: account.coder.accounts.accountDiscriminator(name) as Buffer };
+    });
+    for (const { pubkey, account } of rows) {
+      const data = Buffer.from(account.data);
+      const k = kinds.find((x) => data.subarray(0, 8).equals(x.disc));
+      if (!k) continue;
+      try {
+        const a = k.coder.decode(k.name, data) as Record<string, unknown>;
+        if (k.kind === "position") out.positions.push({ market: String(a.market), position: decodePosition(a), deposit: account.lamports });
+        else if (k.kind === "listing") out.offers.push({ market: String(a.market), deposit: account.lamports });
+        else out.opened.push({ market: pubkey.toBase58(), state: decodeMarket(a) });
+      } catch (e) {
+        console.error(`[chain] holdingsOf: a ${k.kind} could not be decoded:`, (e as Error).message);
+        out.unreadable++;
+      }
+    }
+    return out;
+  } catch (e) {
+    console.error("[chain] holdingsOf failed:", errText(e));
+    return null;
+  }
+}
+
 /** The old single-account shape. Same caveat as fetchMarketOnChain: it cannot
  *  tell "no position" from "could not check", so anything that decides what a
  *  person is owed should use readPositions. */
@@ -1959,6 +2018,30 @@ export async function takePositionFromTx(txBase64: string): Promise<TakePosition
     return decodeTakePositionIx(Buffer.from(ix.data), ix.keys.map((k) => k.pubkey.toBase58()));
   } catch {
     return null;
+  }
+}
+
+/** The four instructions that only pay out, each to the wallet that signs it
+ *  and to nobody else. Everything our program can do besides these is refused
+ *  from a closed country, including whatever is added to it next. */
+const WITHDRAWALS = ["claim_winnings", "refund_after_deadline", "claim_creator_fee", "cancel_listing"].map(anchorDiscriminator);
+
+export function isWithdrawalIx(data: Buffer): boolean {
+  return WITHDRAWALS.some((d) => data.subarray(0, 8).equals(d));
+}
+
+/** Whether a signed transaction does nothing in our program but pay its signer.
+ *  Anything that cannot be read is not a withdrawal. What else may ride in the
+ *  envelope is submitSignedTx's question, and it still asks it. */
+export async function isWithdrawalTx(txBase64: string): Promise<boolean> {
+  try {
+    const { web3 } = await import("@coral-xyz/anchor");
+    const tx = web3.Transaction.from(Buffer.from(txBase64, "base64"));
+    const programId = await programIdString();
+    const ours = tx.instructions.filter((i) => i.programId.toBase58() === programId);
+    return ours.length > 0 && ours.every((i) => isWithdrawalIx(Buffer.from(i.data)));
+  } catch {
+    return false;
   }
 }
 

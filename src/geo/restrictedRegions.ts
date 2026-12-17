@@ -210,13 +210,14 @@ export function venueRealMoneyAllowed(loc: { country: string | null; region: str
 /**
  * OPERATOR BLOCK — a business decision by Lev, NOT part of the counsel-verified
  * list above, so it does not touch GEOBLOCK_LIST_VERIFIED. Unlike REGIME 1's
- * observe-only baseline, this one IS enforced on the community real-money
- * surface: no new stake and no buying a listed position from these countries.
- * Getting money out (claims, refunds, selling a position you already hold)
- * stays open, so nobody's funds are trapped.
+ * observe-only baseline, this one IS enforced, on every request: from these
+ * countries the whole product is closed, and what stays open is getting money
+ * out (winnings, refunds, deposits, an opener's share), so nobody's funds are
+ * trapped. What exactly stays open is the list in siteAccess.ts.
  *
  * TR added 2026-12-11, after the Istanbul Chief Prosecutor's investigation
  * that treats prediction markets as illegal betting (18 detained, 12 cities).
+ * First for new stakes only; the whole product since 2026-12-17.
  * Remove a country here only on Lev's explicit decision.
  */
 export const OPERATOR_BLOCKED_COUNTRIES: ReadonlySet<string> = new Set([

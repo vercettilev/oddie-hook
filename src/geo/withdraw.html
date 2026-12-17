@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Withdraw your money · Oddie</title>
+<link rel="icon" href="/brand/mark.webp?v=3">
+<style>
+@font-face{font-family:'Anton';font-display:swap;src:url(/fonts/anton-latin.woff2) format('woff2')}
+@font-face{font-family:'Nunito';font-weight:400 800;font-display:swap;src:url(/fonts/nunito-latin.woff2) format('woff2')}
+:root{--yellow:#FCF604;--yellow-hi:#FFFB3B;--yellow-deep:#676A00;--black:#020302;--cream:#FBFCF4;--ink:#0B0D04;
+  --fg-2:rgba(255,255,255,.72);--fg-3:rgba(255,255,255,.56);--line:rgba(255,255,255,.16);
+  --display:'Anton','Arial Narrow','Helvetica Neue',Helvetica,sans-serif}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--black);color:var(--cream);-webkit-font-smoothing:antialiased;
+  font-family:'Nunito',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;font-size:16px;line-height:1.5}
+main{max-width:680px;margin:0 auto;padding:28px 20px 72px}
+a{color:inherit}
+.mark{display:flex;align-items:center;gap:8px;margin:0 0 38px;font:400 24px/1 var(--display);
+  letter-spacing:.02em;text-transform:uppercase;color:var(--yellow)}
+h1{margin:0 0 12px;font:400 clamp(32px,7.4vw,50px)/1.04 var(--display);text-transform:uppercase;text-wrap:balance}
+h2{margin:38px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:14px;font-weight:800;color:var(--fg-3)}
+.lead{margin:0 0 24px;max-width:50ch;font-size:17px;color:var(--fg-2)}
+button,.button{display:inline-block;padding:15px 22px;background:var(--yellow);color:var(--ink);border:3px solid var(--black);
+  box-shadow:6px 7px 0 var(--yellow-deep);font:400 20px/1 var(--display);letter-spacing:.03em;text-transform:uppercase;
+  text-decoration:none;cursor:pointer}
+@media (hover:hover){button:hover:not(:disabled),.button:hover{background:var(--yellow-hi)}}
+button:focus-visible,a:focus-visible{outline:3px solid var(--cream);outline-offset:4px}
+button:disabled{opacity:.6;cursor:wait}
+#say{margin:20px 0 0;max-width:50ch;color:var(--fg-2)}
+#say:empty{display:none}
+.row{display:grid;grid-template-columns:1fr auto;gap:6px 20px;align-items:center;margin:0 0 12px;padding:16px 18px;
+  border:3px solid var(--cream)}
+.row>*{grid-column:1}
+.row h3{margin:0;font-size:17px;font-weight:800;line-height:1.3;overflow-wrap:anywhere}
+.row p{margin:0;font-size:15px;color:var(--fg-2)}
+.row .sum{font:400 22px/1.1 var(--display);color:var(--yellow);font-variant-numeric:tabular-nums}
+.row button{grid-column:2;grid-row:1/span 3;padding:12px 16px;font-size:17px;box-shadow:4px 5px 0 var(--yellow-deep)}
+.row .err,.row .done{grid-column:1/-1;color:var(--cream)}
+.row .err:empty{display:none}
+.row--wait{border:2px dashed var(--fg-3);grid-template-columns:1fr}
+.row--wait .sum{color:var(--cream)}
+@media (max-width:520px){.row{grid-template-columns:1fr}.row button{grid-column:1;grid-row:4;justify-self:start;margin:8px 0 6px}}
+footer{margin-top:44px;padding-top:16px;border-top:1px solid var(--line);font-size:14px;color:var(--fg-3)}
+footer p{margin:0 0 6px;max-width:60ch}
+</style>
+<main>
+  <div class="mark"><img src="/brand/mark.webp?v=3" alt="" width="30" height="30">oddie</div>
+  <h1>Withdraw your money</h1>
+  <p class="lead">Oddie is closed in your country. Your money is still yours: connect the wallet you used here and take it out.</p>
+  <button type="button" id="connect">Connect wallet</button>
+  <p id="say" role="status"></p>
+  <section id="ready" hidden><h2>Ready to withdraw</h2><div></div></section>
+  <section id="waiting" hidden><h2>Not settled yet</h2><div></div></section>
+  <footer>
+    <p>Your wallet signs every withdrawal, and the money goes straight to it.</p>
+    <p>Something missing? Write to <a href="mailto:lev@oddie.fun">lev@oddie.fun</a>.</p>
+  </footer>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const say = (text) => { $("say").textContent = text; };
+  const sol = (lamports) => (lamports < 1e5 ? "Under 0.0001" : Math.floor(lamports / 1e5) / 1e4) + " SOL";
+  const day = (sec) => new Date(sec * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  const short = (s) => s.slice(0, 4) + "…" + s.slice(-4);
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
+
+  // The wallet Oddie itself asks for, first. Then any other that can sign: this
+  // is the way out, so it is not choosy.
+  const provider = () => {
+    const all = [window.solana, window.phantom && window.phantom.solana].filter(Boolean);
+    return all.find((w) => w.isPhantom) || all[0] || null;
+  };
+  const inPhantomLink = () => "https://phantom.app/ul/browse/" + encodeURIComponent(location.href) + "?ref=" + encodeURIComponent(location.origin);
+  const phoneNoWallet = () => !provider() && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+
+  const WHY = {
+    won: "You won this one.",
+    returned: "Nobody was on the winning side, so your stake comes back.",
+    lost: "This one went the other way. The deposit your bet was holding is still yours.",
+    unsettled: "Nobody settled this in 30 days, so your stake comes back.",
+    opened: "Your share for starting this market.",
+    offered: "The deposit of your offer to sell this bet. Withdrawing it takes the offer down.",
+  };
+  // Which route builds the transaction, and what it calls the wallet.
+  const BUILD = {
+    claim: ["/api/chain/claim/prepare", "userPubkey"],
+    refund: ["/api/chain/refund/prepare", "userPubkey"],
+    fee: ["/api/chain/creator-fee/prepare", "creatorPubkey"],
+    offer: ["/api/chain/listing/cancel", "sellerPubkey"],
+  };
+  const LATER = "Solana is not answering right now. Nothing has changed with your money. Try again in a moment.";
+  const CHANGED = "This one changed since the page loaded. Reload the page to see where it stands.";
+  const REFUSED = {
+    "no-position": CHANGED, "already-claimed": CHANGED, "not-resolved": CHANGED, "resolved": CHANGED, "nothing-owed": CHANGED,
+    "insufficient-funds": "This wallet has no SOL for Solana's own fee. Send it a little, 0.002 SOL is plenty, and try again.",
+    "preflight-failed": "Solana turned this down, so nothing has moved. Reload the page and try again.",
+    "expired": "That took too long to reach Solana. Nothing has moved, so you can try again.",
+    "rejected": "Solana turned this down, so nothing has moved. Try again.",
+    "unsigned": "Your wallet did not sign it, so nothing was sent. Try again.",
+  };
+
+  async function post(path, body) {
+    const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return r.json().catch(() => ({}));
+  }
+  let web3 = null;
+  function loadWeb3() {
+    return web3 = web3 || new Promise((done, fail) => {
+      const s = el("script");
+      s.src = "https://unpkg.com/@solana/web3.js@1.95.3/lib/index.iife.js";
+      s.onload = () => done(window.solanaWeb3);
+      s.onerror = () => { web3 = null; fail(new Error("Could not load what your wallet needs to sign this. Check your connection and try again.")); };
+      document.head.append(s);
+    });
+  }
+
+  let cluster = "mainnet-beta";
+  async function withdraw(row, wallet, button, err) {
+    err.textContent = ""; button.disabled = true;
+    let sent = false;
+    try {
+      button.textContent = "Preparing…";
+      const [path, name] = BUILD[row.kind];
+      const made = await post(path, { slug: row.slug, [name]: wallet });
+      if (!made.ok) throw new Error(REFUSED[made.reason] || LATER);
+      const tx = (await loadWeb3()).Transaction.from(Uint8Array.from(atob(made.txBase64), (c) => c.charCodeAt(0)));
+      button.textContent = "Confirm in your wallet…";
+      const bytes = (await provider().signTransaction(tx)).serialize();
+      button.textContent = "Sending…";
+      sent = true;
+      const out = await post("/api/chain/submit", { txBase64: btoa(String.fromCharCode(...bytes)) });
+      if (!out.ok) { sent = !out.error; throw new Error(REFUSED[out.error] || LATER); }
+      const link = el("a", "", "See it on Solana ↗");
+      link.href = "https://explorer.solana.com/tx/" + out.signature + (cluster === "mainnet-beta" ? "" : "?cluster=" + cluster);
+      link.target = "_blank"; link.rel = "noopener";
+      const done = el("p", "done", out.confirmed ? "In your wallet. " : "Sent, but we could not watch it arrive. Check it before you try again. ");
+      done.append(link);
+      button.remove(); err.replaceWith(done);
+    } catch (e) {
+      button.disabled = false; button.textContent = "Withdraw";
+      // Once it is on its way, a lost answer is not a "no".
+      err.textContent = sent ? "We lost the connection while sending. Reload the page: if this is gone from the list, it is in your wallet."
+        : e && e.code === 4001 ? "You cancelled it in your wallet. Nothing has moved."
+        : e instanceof TypeError ? LATER : (e && e.message) || LATER;
+    }
+  }
+
+  function readyRow(row, wallet) {
+    const box = el("div", "row"), button = el("button", "", "Withdraw"), err = el("p", "err");
+    button.type = "button"; err.setAttribute("role", "status");
+    button.onclick = () => withdraw(row, wallet, button, err);
+    box.append(el("h3", "", row.question), button, el("p", "", WHY[row.why]), el("div", "sum", sol(row.lamports)), err);
+    return box;
+  }
+  function waitingRow(row) {
+    const box = el("div", "row row--wait");
+    box.append(el("h3", "", row.question), el("div", "sum", sol(row.lamports)),
+      el("p", "", `${row.closesAt * 1000 > Date.now() ? "Closes" : "Closed"} ${day(row.closesAt)}. Once it settles, what it pays shows up here. If nobody settles it by ${day(row.refundAt)}, you can take your whole stake back.`));
+    return box;
+  }
+  function section(id, rows) { $(id).hidden = !rows.length; $(id).lastElementChild.replaceChildren(...rows); }
+
+  let showing = null;
+  async function list(wallet) {
+    showing = wallet;
+    section("ready", []); section("waiting", []);
+    $("connect").hidden = true; say("Reading Solana…");
+    const j = await fetch("/api/withdraw?wallet=" + encodeURIComponent(wallet), { cache: "no-store" }).then((r) => r.json()).catch(() => ({}));
+    if (showing !== wallet) return; // the wallet was switched while this was on its way
+    if (!j.ok) { $("connect").hidden = false; $("connect").disabled = false; $("connect").textContent = "Try again"; return say(LATER); }
+    cluster = j.cluster;
+    section("ready", j.ready.map((row) => readyRow(row, wallet)));
+    section("waiting", j.waiting.map(waitingRow));
+    say(`Wallet ${short(wallet)}. `
+      + (j.unreadable ? `We could not read ${j.unreadable} of its entries. Nothing has changed with that money. Reload the page in a moment.`
+        : j.ready.length ? "If you used another one too, switch to it in your wallet."
+        : `Nothing to withdraw${j.waiting.length ? " yet" : ""}. If you used another one, switch to it in your wallet.`));
+  }
+  function ask() {
+    showing = null; section("ready", []); section("waiting", []); say("");
+    $("connect").hidden = false; $("connect").disabled = false;
+    $("connect").textContent = phoneNoWallet() ? "Open in Phantom" : "Connect wallet";
+  }
+
+  $("connect").onclick = async () => {
+    if (phoneNoWallet()) { location.href = inPhantomLink(); return; }
+    const p = provider();
+    if (!p) return say("There is no Solana wallet in this browser. Open this page in the browser you used Oddie with, or add Phantom here and sign in to that wallet.");
+    $("connect").disabled = true; $("connect").textContent = "Connecting…"; say("");
+    try { await list((await p.connect()).publicKey.toString()); }
+    catch (e) { ask(); say("Your wallet did not connect. Try again."); }
+  };
+
+  ask();
+  const p = provider();
+  if (p) {
+    if (p.on) p.on("accountChanged", (key) => (key ? list(key.toString()) : ask()));
+    // Silent for a wallet that already trusts this site, and no popup for the rest.
+    p.connect({ onlyIfTrusted: true }).then((r) => list(r.publicKey.toString())).catch(() => {});
+  }
+})();
+</script>
+</html>

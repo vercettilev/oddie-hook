@@ -7266,6 +7266,25 @@ export async function slugForOnchainPubkey(pubkey: string): Promise<string | nul
   return rows[0]?.slug ?? null;
 }
 
+/** The slug and question behind each on-chain market account we know. */
+export async function namesForOnchainPubkeys(pubkeys: string[]): Promise<Map<string, { slug: string; question: string }>> {
+  const out = new Map<string, { slug: string; question: string }>();
+  if (!pubkeys.length) return out;
+  if (!PERSISTENT) {
+    for (const [slug, meta] of memCommunity) {
+      if (meta.onchainPubkey && pubkeys.includes(meta.onchainPubkey)) out.set(meta.onchainPubkey, { slug, question: mem.get(slug)?.market.question ?? slug });
+    }
+    return out;
+  }
+  await ensureSchema();
+  const { rows } = await db().query<{ slug: string; question: string; onchain_pubkey: string }>(
+    `SELECT c.slug, s.question, c.onchain_pubkey
+       FROM community_market c JOIN market_slug s ON s.slug = c.slug
+      WHERE c.onchain_pubkey = ANY($1)`, [pubkeys]);
+  for (const r of rows) out.set(r.onchain_pubkey, { slug: r.slug, question: r.question });
+  return out;
+}
+
 /** Test seam: clear the entry stamps. */
 export function _resetChainEntries(): void { memChainEntries.length = 0; }
 

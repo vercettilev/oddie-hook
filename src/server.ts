@@ -56,7 +56,7 @@ import { sendPush, vapidFromEnv } from "./push/webpush.js";
 import { findDuplicate } from "./matching/duplicate.js";
 import { createCommunityMarket, setCommunityOnchain, openCommunityMarkets, adminListCommunity, communityMarketDetail, markCommunityResolved, logExtraction, logTweetReply, listTweetReplies } from "./store/markets.js";
 import { adoptSurfacedMarkets, recordSurfacer, awardSurface, seasonPointsLog, usersActivity, handleFromSourceUrl, sourceUrlKind } from "./store/markets.js";
-import { resolvedOnchainMarkets } from "./store/markets.js";
+import { namesForOnchainPubkeys, resolvedOnchainMarkets } from "./store/markets.js";
 import { communityPoolSizes } from "./store/markets.js";
 import { communityRecentCalls } from "./store/markets.js";
 import type { SurfacerInfo } from "./store/markets.js";
@@ -86,12 +86,13 @@ import {
   prepareRefundTx, refundOpensAt,
   resolveMarketOnChain, fetchMarketOnChain, fetchPosition, preparePositionTx, prepareClaimTx, submitSignedTx, isValidPubkeyString,
   prepareListTx, prepareCancelListingTx, prepareTakeListingTx, listingsFor,
-  takePositionFromTx, entryShareOf, chainHealth, readMarket, readMarkets, readPositions, forgetMarket,
+  takePositionFromTx, isWithdrawalTx, holdingsOf, entryShareOf, chainHealth, readMarket, readMarkets, readPositions, forgetMarket,
 } from "./chain/oddieChain.js";
 import type { MarketRead, OnChainMarketState } from "./chain/oddieChain.js";
 import { bookFeeAfterResolve, type FeeBookDeps } from "./feeLedger.js";
 import { resolveClientCountry } from "./geo/resolveClientCountry.js";
-import { isOperatorBlocked } from "./geo/restrictedRegions.js";
+import { operatorBlockedCountry, refuseBlocked, siteAccess, whereBlocked } from "./geo/siteAccess.js";
+import { withdrawList } from "./geo/withdrawals.js";
 import { clientIp, edgeLockedOut, edgeMisconfigured, takeStamp, viaCloudflare } from "./net/edge.js";
 import { landingVisit } from "./net/landingVisit.js";
 import { GEOBLOCK_LIST_VERIFIED } from "./geo/restrictedRegions.js";
@@ -161,6 +162,12 @@ app.use((req, res, next) => {
 app.get("/api/edge", (req, res) => {
   res.set("Cache-Control", "no-store").json({ via: viaCloudflare(req) ? "cloudflare" : "direct", ip: clientIp(req) });
 });
+
+// A country the operator has closed gets the way out for its money and nothing
+// else (src/geo/siteAccess.ts). Ahead of the host split, the static files and
+// every route but the one above, so there is no second way in. Everybody else
+// passes untouched.
+app.use(siteAccess({ isOperator: adminOk, withdrawUrl: () => `${APP_BASE_URL}/withdraw` }));
 
 // The split itself. Only GET/HEAD navigations are redirected: an API POST that
 // lands on the wrong host is a caller's bug and a 301 would silently turn it
@@ -5506,17 +5513,15 @@ const realStakesReady = isChainEnabled() && GEOBLOCK_LIST_VERIFIED;
  *     of silently inheriting "open to all" from the community regime.
  */
 /** The one ENFORCED geo rule on the community surface: Lev's operator block
- *  (OPERATOR_BLOCKED_COUNTRIES, today Türkiye). Blocks putting money IN (a new
- *  stake, buying a listed position); never blocks taking money OUT. */
-function operatorBlockedCountry(req: express.Request): string | null {
-  const geo = resolveClientCountry(req);
-  return isOperatorBlocked(geo.country) ? geo.country : null;
-}
+ *  (OPERATOR_BLOCKED_COUNTRIES, today Türkiye). The gate at the top of this
+ *  file already closes the whole product there (src/geo/siteAccess.ts); this
+ *  is the second lock, on the routes that put money IN, for a request the gate
+ *  has a reason to let through. Taking money OUT is never blocked. */
 function refuseIfOperatorBlocked(req: express.Request, res: express.Response): boolean {
   const country = operatorBlockedCountry(req);
   if (!country) return false;
   console.log(JSON.stringify({ evt: "geo_block", regime: "operator", country, path: req.path }));
-  res.status(451).json({ ok: false, error: "not available in your country", reason: "geo-blocked" });
+  refuseBlocked(res);
   return true;
 }
 
@@ -5845,6 +5850,23 @@ if (realStakesReady) {
       };
     }).filter(Boolean);
     res.json({ ok: true, open, unreadable, cluster: cluster() });
+  });
+
+  /** What the withdrawal page lists (src/geo/withdrawals.ts): everything this
+   *  wallet can take out, and what is still riding. Only there; to everybody
+   *  else this path does not exist, and the profile does the same job. */
+  app.get("/api/withdraw", whereBlocked, async (req, res) => {
+    const wallet = String(req.query.wallet ?? "");
+    if (!isValidPubkeyString(wallet)) return res.status(400).json({ ok: false, error: "invalid wallet" });
+    if (!meteredRoute(req, res, "withdraw", 240)) return;
+    const held = await holdingsOf(wallet);
+    const markets = held ? [...new Set([...held.positions, ...held.offers, ...held.opened].map((a) => a.market))] : [];
+    const names = held ? await namesForOnchainPubkeys(markets).catch(() => null) : null;
+    if (!held || !names) return res.status(503).json({ ok: false, reason: "chain-unreachable" });
+    const states = await readMarkets([...new Set(held.positions.map((p) => p.market))]).catch(() => new Map<string, MarketRead>());
+    const list = withdrawList(held, states, names, Math.floor(Date.now() / 1000));
+    for (const row of [...list.ready, ...list.waiting]) row.question = foldIds(row.question);
+    res.set("Cache-Control", "private, no-store").json({ ok: true, cluster: cluster(), ...list });
   });
 
   app.get("/api/chain/claimable", async (req, res) => {
@@ -6259,6 +6281,9 @@ if (realStakesReady) {
     if (typeof txBase64 !== "string" || txBase64.length < 64 || txBase64.length > 8000) {
       return res.status(400).json({ ok: false, error: "txBase64 required" });
     }
+    // This relay carries stakes as well as withdrawals. A closed country
+    // reaches it for the second only (src/geo/siteAccess.ts).
+    if (operatorBlockedCountry(req) && !(await isWithdrawalTx(txBase64))) return void refuseIfOperatorBlocked(req, res);
     /**
      * THE ENTRY STAMP, read here and nowhere else.
      *
