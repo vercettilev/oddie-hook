@@ -705,8 +705,8 @@ console.log("\na tournament call and a game's call are read apart");
     (await liveStore.unsettled("kick", "100")).length === 2 && r.said.some((l) => l.startsWith(`Locked "${TOUR}"`) && l.includes("waits for its result")), r.said.join(" / "));
   for (let t = SCREEN_GRACE_MS; t <= SCREEN_GRACE_MS + 50 * 60_000; t += 2_000) await r.at(t);
   const game = r.asked(GAME), tour = r.asked(TOUR);
-  check("the game is looked at every four seconds, the tournament every eight",
-    SCREEN_EVENT_EVERY_MS === 2 * SCREEN_EVERY_MS && game === 751 && tour === 376, `game ${game}, tournament ${tour}`);
+  check("the game is looked at every two seconds, the tournament every eight",
+    SCREEN_EVENT_EVERY_MS === 4 * SCREEN_EVERY_MS && game === 1501 && tour === 376, `game ${game}, tournament ${tour}`);
   check("...each on its own count of looks: together past what one channel used to get, and the game still read",
     game + tour > SCREEN_PER_HOUR && game < SCREEN_PER_HOUR, `${game} + ${tour}`);
 
@@ -865,7 +865,7 @@ console.log("\nA BR1 round's kills or time alive: the panel's number decides, no
   await handleChat(r.line("mika", "!yes"), r.deps);
   r.readings.push(panel("yes", "KILLS 1"));
   r.strong.push(panel("no", "KILLS 0"));
-  await r.at(SCREEN_GRACE_MS); await r.at(SCREEN_GRACE_MS + SCREEN_CONFIRM_MS);
+  await r.at(SCREEN_GRACE_MS); await r.at(SCREEN_GRACE_MS + SCREEN_EVERY_MS - SCREEN_TICK_MS);
   check("a number the strong model reads differently settles nothing, and the next look waits its turn",
     (await liveStore.unsettled("kick", "100")).length === 1 && r.counts().asks === 1 && r.counts().confirms === 1, JSON.stringify(r.counts()));
   const t = SCREEN_GRACE_MS + SCREEN_EVERY_MS;
@@ -937,8 +937,9 @@ console.log("\nX's picture, asked past the CDN's copy");
 
 console.log("\nX is looked at every two seconds, and one picture read by both models settles it");
 {
-  check("every two seconds on X, four on Twitch and Kick, and the hour's looks to match",
-    SCREEN_X_EVERY_MS === 2_000 && SCREEN_EVERY_MS === 4_000 && SCREEN_X_PER_HOUR * SCREEN_X_EVERY_MS === 3_600_000);
+  check("every two seconds on X, on Twitch and Kick too (Lev, 19 Dec), and the hour's looks to match",
+    SCREEN_X_EVERY_MS === 2_000 && SCREEN_EVERY_MS === 2_000 && SCREEN_X_PER_HOUR * SCREEN_X_EVERY_MS === 3_600_000
+    && SCREEN_PER_HOUR * SCREEN_EVERY_MS === 3_600_000);
   const Q = "Can Vib beat StanCifka?";
   const r = await room({ x: true });
   await handleChat(r.line("nova", `!call ${Q}`, true), r.deps);
@@ -1784,7 +1785,7 @@ console.log("\nevery minute it watches is kept as a lesson (Lev, 30 Nov: data th
   const s1 = await momentStats();
   check("while a call is open, one look a minute is kept: the picture, what the reader saw, and the stream's category",
     s1.moments === 3 && s1.pictures === 3 && s1.labeled === 0 && s1.channels === 1 && s1.games.length === 1 && s1.games[0].game === gta
-    && MOMENT_EVERY_MS === 60_000 && r.counts().asks === 38, JSON.stringify({ s1, asks: r.counts().asks }));
+    && MOMENT_EVERY_MS === 60_000 && r.counts().asks === 76, JSON.stringify({ s1, asks: r.counts().asks }));
   check("...none of them a lesson yet: the call has no result", (await labeledMoments({ limit: 10 })).length === 0);
   await handleChat(r.line("nova", "!call yes", true), r.deps);
   const lm = await labeledMoments({ limit: 10 });

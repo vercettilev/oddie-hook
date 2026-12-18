@@ -2,7 +2,7 @@
  * THE SCREEN SETTLES IT: when to look, and when a look is enough.
  *
  * Every room call (opened with !call, not a price, not a match oddie opened
- * itself) on a live stream gets its picture read every four seconds
+ * itself) on a live stream gets its picture read every two seconds
  * (src/games/screen.ts): a victory or defeat screen does not stay up long
  * (Lev, 16 Oct; Showdown's VICTORY screen stays about six seconds). One
  * reading never settles anything. A sure yes or no is looked at again two
@@ -38,6 +38,11 @@
  * the whole game (src/games/screen.ts roundNotMatch). A restart forgets which
  * calls were given up.
  *
+ * EVERY TWO SECONDS (Lev, 19 Dec: "her 2 saniyede bir bakalım"). Those misses
+ * were the 2 s screens a look every four seconds fell between, so Twitch and
+ * Kick are now looked at every two seconds, as X is: twice the looks, and
+ * twice the cost.
+ *
  * X'S PICTURE, AND A RESULT THAT WENT BY UNREAD (9 Nov, Showdown's Beat Stan
  * #3 on X). DEFEAT / WINNER: VIB was up 5.5 s and the lobby after it 2.5 s,
  * and no look saw either: the look before read the last hand's pot going to
@@ -50,12 +55,12 @@
  * the minute's wait for another sure look, as on Twitch and Kick.
  *
  * WHAT IT COSTS. About 0.17 of a cent a look, every platform's picture being
- * full size (src/games/screen.ts SCREEN_FRAME_WIDTH), so about $1.50 an hour
- * while a call is open: a Showdown game of ten to sixteen minutes, 25 to 40
- * cents. On X, a look every two seconds is about $3 an hour, and a strong
- * model's read about a cent and a half. Only while a call is open and the
- * stream live, never past a call's third hour, and never more than 900 looks
- * a call an hour, 1,800 on X.
+ * full size (src/games/screen.ts SCREEN_FRAME_WIDTH), so at a look every two
+ * seconds about $3 an hour while a call is open: a Showdown game of ten to
+ * sixteen minutes, 50 to 80 cents. A strong model's read is about a cent and
+ * a half. Only while a call is open and the stream live, never past a call's
+ * third hour, never more than 1,800 looks a call an hour, and never past the
+ * day's screen budget (src/games/screenBudget.ts).
  *
  * A TOURNAMENT IS NOT A GAME (Lev, 22 Oct). A call over more than one game,
  * a tournament, a series or a night of play (src/games/screen.ts callScope),
@@ -116,8 +121,9 @@ import { isRoomCall, oddieCalled, screenGivesUp, settleOnScreen, settleWindowOut
 import { recordFor, recordOn, RECORD_READS_ELSEWHERE, RECORD_READS_HERE, type PastCall } from "./oddieRecord.js";
 import { chanceOf, learnFor, oddieDecides, readsAlive } from "./oddieLearn.js";
 
-/** How often an open room call's picture is read: a result screen does not stay up long. */
-export const SCREEN_EVERY_MS = 4_000;
+/** How often an open room call's picture is read: a result screen does not stay up long,
+ *  Valorant's VICTORY and Apex's PLACED #N about two seconds (Lev, 19 Dec). */
+export const SCREEN_EVERY_MS = 2_000;
 /** On X, every two seconds: its picture is the live thumbnail, renewed about
  *  that often, with no frames beside it to read the moment again (9 Nov, Beat
  *  Stan #3: DEFEAT / WINNER: VIB was up 5.5 s and went by unread). A picture
@@ -145,9 +151,9 @@ export const SCREEN_WINDOW_SLACK_MS = 15_000;
 export const SCREEN_WINDOW_GAP_MS = 20_000;
 /** At most this many pictures a tick, read side by side. */
 export const SCREENS_PER_PASS = 3;
-/** At most this many pictures a call an hour: one every four seconds. */
-export const SCREEN_PER_HOUR = 900;
-/** ...and on X, one every two seconds. */
+/** At most this many pictures a call an hour: one every two seconds. */
+export const SCREEN_PER_HOUR = 1_800;
+/** ...and on X the same. */
 export const SCREEN_X_PER_HOUR = 1_800;
 /** An event call (a tournament, a series) is read this often: its result does
  *  not hang on a six-second banner, and it is open for hours. */
